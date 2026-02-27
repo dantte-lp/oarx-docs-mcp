@@ -15,7 +15,7 @@ def test_extract_chm_calls_7z(tmp_path: Path) -> None:
 
     with patch("subprocess.run") as mock_run:
         mock_run.return_value.returncode = 0
-        extract_chm(chm_file, output_dir)
+        extract_chm(chm_file, output_dir, seven_zip_path="7z")
 
     mock_run.assert_called_once()
     cmd = mock_run.call_args[0][0]

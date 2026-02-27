@@ -18,14 +18,14 @@ if TYPE_CHECKING:
     from chromadb.api.types import Metadata
 
 
-def extract_chm(chm_path: Path, output_dir: Path) -> Path:
+def extract_chm(chm_path: Path, output_dir: Path, seven_zip_path: str = "7z") -> Path:
     """Extract a CHM file to HTML using 7z."""
     if not chm_path.exists():
         raise FileNotFoundError(f"CHM file not found: {chm_path}")
 
     output_dir.mkdir(parents=True, exist_ok=True)
     subprocess.run(
-        ["7z", "x", "-y", f"-o{output_dir}", str(chm_path)],
+        [seven_zip_path, "x", "-y", f"-o{output_dir}", str(chm_path)],
         check=True,
         capture_output=True,
     )
@@ -143,7 +143,7 @@ def run_indexer(settings: Settings | None = None) -> None:
     client = chromadb.PersistentClient(path=str(settings.chromadb_dir))
     embedding_fn = SentenceTransformerEmbeddingFunction(model_name=settings.embedding_model)
 
-    with contextlib.suppress(ValueError):
+    with contextlib.suppress(ValueError, chromadb.errors.NotFoundError):
         client.delete_collection("oarx_docs")
     collection = client.create_collection(
         name="oarx_docs",
@@ -161,7 +161,7 @@ def run_indexer(settings: Settings | None = None) -> None:
         guide_dir = settings.extract_dir / chm_name
         if not guide_dir.exists():
             print(f"Extracting {chm_name}...")
-            extract_chm(chm_path, guide_dir)
+            extract_chm(chm_path, guide_dir, settings.seven_zip_path)
 
         print(f"Indexing {chm_name}...")
         count = index_guide(guide_dir, chm_name, collection, settings.chunk_size, settings.chunk_overlap)
