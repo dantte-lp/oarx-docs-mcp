@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import chromadb
 from bs4 import BeautifulSoup
+from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
 
 from oarx_docs_mcp.config import GUIDES, Settings
 
@@ -77,9 +78,7 @@ def chunk_text(text: str, chunk_size: int = 800, overlap: int = 200) -> list[str
         if chunk:
             chunks.append(chunk)
 
-        start += chunk_size - overlap
-        if start <= (end - chunk_size + overlap):
-            start = end
+        start += max(1, chunk_size - overlap)
 
     return chunks
 
@@ -142,11 +141,14 @@ def run_indexer(settings: Settings | None = None) -> None:
     settings.chromadb_dir.mkdir(parents=True, exist_ok=True)
 
     client = chromadb.PersistentClient(path=str(settings.chromadb_dir))
+    embedding_fn = SentenceTransformerEmbeddingFunction(model_name=settings.embedding_model)
+
     with contextlib.suppress(ValueError):
         client.delete_collection("oarx_docs")
     collection = client.create_collection(
         name="oarx_docs",
         metadata={"hnsw:space": "cosine"},
+        embedding_function=embedding_fn,  # type: ignore[arg-type]
     )
 
     total = 0

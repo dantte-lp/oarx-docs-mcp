@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 import chromadb
+from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
 from mcp.server.fastmcp import FastMCP
 
 from oarx_docs_mcp.config import GUIDES, Settings
@@ -21,7 +22,8 @@ def _get_collection() -> chromadb.Collection:
     global _collection
     if _collection is None:
         client = chromadb.PersistentClient(path=str(_settings.chromadb_dir))
-        _collection = client.get_collection("oarx_docs")
+        embedding_fn = SentenceTransformerEmbeddingFunction(model_name=_settings.embedding_model)
+        _collection = client.get_collection("oarx_docs", embedding_function=embedding_fn)  # type: ignore[arg-type]
     return _collection
 
 
