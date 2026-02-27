@@ -53,3 +53,25 @@ GUIDES: dict[str, str] = {
     "arxdoc": "Documentation Index",
     "readarx": "Readme",
 }
+
+TOC_URL = "https://help.autodesk.com/view/OARX/2026/ENU/data/toctree.json"
+CLOUDHELP_BASE = "https://help.autodesk.com"
+
+WEB_GUIDES: dict[str, str] = {
+    "AutoCAD-Customization": "Customization Guide",
+    "AutoCAD-DXF": "DXF Reference",
+    "AutoCAD-AutoLISP": "AutoLISP Developer's Guide",
+    "AutoCAD-AutoLISP-Reference": "AutoLISP Functions Reference",
+    "AutoCAD-AutoLISP-Tutorials": "AutoLISP Tutorials",
+    "AutoCAD-ActiveX": "ActiveX Developer's Guide",
+    "AutoCAD-ActiveX-Reference": "ActiveX/VBA Reference",
+    "AutoCAD-ActiveX-SSO": "ActiveX/VBA Shared Reference",
+    "AutoCAD-ActiveX-ATO": "ActiveX Automation Objects",
+    "AutoCAD-ActiveX-CAO": "ActiveX Common Automation Objects",
+    "AutoCAD-ActiveX-CSP": "CAD Standards Plug-ins Guide",
+    "AutoCAD-JavaScript": "JavaScript Developer's Guide",
+    "AutoCAD-JavaScript-Reference": "JavaScript API Reference",
+    "AutoCAD-Core-Console": "AutoCAD Core Console",
+}
+
+ALL_GUIDES: dict[str, str] = {**GUIDES, **WEB_GUIDES}

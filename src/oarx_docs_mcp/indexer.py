@@ -1,4 +1,4 @@
-"""Indexer: CHM -> HTML -> chunks -> ChromaDB."""
+"""Indexer: CHM/web HTML -> chunks -> ChromaDB."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import chromadb
 from bs4 import BeautifulSoup
 from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
 
-from oarx_docs_mcp.config import GUIDES, Settings
+from oarx_docs_mcp.config import GUIDES, WEB_GUIDES, Settings
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -152,6 +152,8 @@ def run_indexer(settings: Settings | None = None) -> None:
     )
 
     total = 0
+
+    # Index CHM-extracted guides
     for chm_name in GUIDES:
         chm_path = settings.chm_dir / f"{chm_name}.chm"
         if not chm_path.exists():
@@ -165,6 +167,23 @@ def run_indexer(settings: Settings | None = None) -> None:
 
         print(f"Indexing {chm_name}...")
         count = index_guide(guide_dir, chm_name, collection, settings.chunk_size, settings.chunk_overlap)
+        print(f"  {count} chunks indexed")
+        total += count
+
+    # Index web-downloaded guides
+    for web_name in WEB_GUIDES:
+        guide_dir = settings.extract_dir / web_name
+        if not guide_dir.exists():
+            print(f"Skipping {web_name}: not downloaded (run scraper first)")
+            continue
+
+        htm_count = sum(1 for _ in guide_dir.rglob("*.htm")) + sum(1 for _ in guide_dir.rglob("*.html"))
+        if htm_count == 0:
+            print(f"Skipping {web_name}: no HTML files found")
+            continue
+
+        print(f"Indexing {web_name}...")
+        count = index_guide(guide_dir, web_name, collection, settings.chunk_size, settings.chunk_overlap)
         print(f"  {count} chunks indexed")
         total += count
 

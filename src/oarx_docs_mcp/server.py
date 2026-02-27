@@ -9,7 +9,7 @@ import chromadb
 from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
 from mcp.server.fastmcp import FastMCP
 
-from oarx_docs_mcp.config import GUIDES, Settings
+from oarx_docs_mcp.config import ALL_GUIDES, Settings
 
 mcp = FastMCP("oarx-docs")
 
@@ -33,7 +33,7 @@ async def list_guides() -> str:
 
     Returns guide names with descriptions.
     """
-    guides = [{"name": name, "description": desc} for name, desc in GUIDES.items()]
+    guides = [{"name": name, "description": desc} for name, desc in ALL_GUIDES.items()]
     return json.dumps({"guides": guides}, indent=2)
 
 

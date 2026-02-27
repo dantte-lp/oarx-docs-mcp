@@ -3,7 +3,7 @@
 import json
 from unittest.mock import MagicMock, patch
 
-from oarx_docs_mcp.config import GUIDES
+from oarx_docs_mcp.config import ALL_GUIDES
 from oarx_docs_mcp.server import list_guides
 
 
@@ -12,8 +12,9 @@ async def test_list_guides() -> None:
     parsed = json.loads(result)
     assert isinstance(parsed, dict)
     assert "guides" in parsed
-    assert len(parsed["guides"]) == len(GUIDES)
+    assert len(parsed["guides"]) == len(ALL_GUIDES)
     assert any(g["name"] == "arxref" for g in parsed["guides"])
+    assert any(g["name"] == "AutoCAD-AutoLISP" for g in parsed["guides"])
 
 
 async def test_search_docs_returns_results() -> None:

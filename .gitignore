@@ -1,10 +1,16 @@
+# Python
 __pycache__/
-*.pyc
-.venv/
-data/
+*.py[cod]
 *.egg-info/
 dist/
+
+# Virtual environment
+.venv/
+
+# Data (large generated files)
+data/
+
+# Quality tools
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
-extracted/

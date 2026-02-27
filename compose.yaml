@@ -1,28 +1,43 @@
+name: oarx-docs-mcp
+
 services:
   indexer:
     build:
       context: .
       dockerfile: Containerfile
-    command: ["uv", "run", "python", "-m", "oarx_docs_mcp.indexer"]
+    entrypoint: ["uv", "run", "python", "-m"]
+    command: ["oarx_docs_mcp.indexer"]
     volumes:
       - ./data:/app/data
       - type: bind
-        source: D:\Downloads\objectarx\CDROM1\docs
+        source: ${OARX_CHM_DIR:?Set OARX_CHM_DIR to the path containing .chm files}
         target: /docs
         read_only: true
     environment:
-      - OARX_CHM_DIR=/docs
-      - OARX_DATA_DIR=/app/data
+      OARX_CHM_DIR: /docs
+      OARX_DATA_DIR: /app/data
     profiles:
       - indexer
+
+  scraper:
+    build:
+      context: .
+      dockerfile: Containerfile
+    entrypoint: ["uv", "run", "python", "-m"]
+    command: ["oarx_docs_mcp.scraper"]
+    volumes:
+      - ./data:/app/data
+    environment:
+      OARX_DATA_DIR: /app/data
+    profiles:
+      - scraper
 
   server:
     build:
       context: .
       dockerfile: Containerfile
-    command: ["uv", "run", "python", "-m", "oarx_docs_mcp"]
     volumes:
       - ./data:/app/data:ro
     environment:
-      - OARX_DATA_DIR=/app/data
+      OARX_DATA_DIR: /app/data
     stdin_open: true
