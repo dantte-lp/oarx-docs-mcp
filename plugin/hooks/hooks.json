@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo 'oarx-docs MCP: ObjectARX 2026 documentation available (89,715 chunks, 22 guides). Tools: search_docs, lookup_class, list_guides. Commands: /oarx-lookup, /oarx-search.'",
+            "async": false
+          }
+        ]
+      }
+    ]
+  }
+}
