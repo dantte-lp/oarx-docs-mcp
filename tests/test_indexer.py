@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from oarx_docs_mcp.indexer import extract_chm
+from oarx_docs_mcp.indexer import extract_chm, parse_html_file
 
 
 def test_extract_chm_calls_7z(tmp_path: Path) -> None:
@@ -27,3 +27,29 @@ def test_extract_chm_calls_7z(tmp_path: Path) -> None:
 def test_extract_chm_raises_on_missing_file(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         extract_chm(tmp_path / "nonexistent.chm", tmp_path / "out")
+
+
+def test_parse_html_file(tmp_path: Path) -> None:
+    html = tmp_path / "test.htm"
+    html.write_text(
+        """<html><head><title>AcDbLine Class</title></head>
+        <body>
+        <h1>AcDbLine Class</h1>
+        <p>Represents a line entity in the database.</p>
+        <pre><code>AcDbLine* pLine = new AcDbLine(startPt, endPt);</code></pre>
+        </body></html>""",
+        encoding="utf-8",
+    )
+    result = parse_html_file(html)
+    assert result is not None
+    assert result["title"] == "AcDbLine Class"
+    assert "Represents a line entity" in result["text"]
+    assert "AcDbLine* pLine" in result["text"]
+
+
+def test_parse_html_file_skips_non_content(tmp_path: Path) -> None:
+    html = tmp_path / "nav.htm"
+    html.write_text("<html><body><ul><li>Link1</li></ul></body></html>", encoding="utf-8")
+    result = parse_html_file(html)
+    assert result is not None
+    assert "title" in result
