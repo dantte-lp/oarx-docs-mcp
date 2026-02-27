@@ -74,4 +74,16 @@ WEB_GUIDES: dict[str, str] = {
     "AutoCAD-Core-Console": "AutoCAD Core Console",
 }
 
-ALL_GUIDES: dict[str, str] = {**GUIDES, **WEB_GUIDES}
+ACD_TOC_URL = "https://help.autodesk.com/view/ACD/2026/ENU/data/toctree.json"
+
+ACD_GUIDES: dict[str, str] = {
+    "AutoCAD-Core": "AutoCAD Core Help",
+    "AutoCAD-GettingStarted": "AutoCAD Getting Started",
+    "AutoCAD-WhatsNew": "AutoCAD What's New",
+    "AutoCAD-OnBoarding": "AutoCAD Onboarding",
+    "AutoCAD-DidYouKnow": "AutoCAD Tips & Tricks",
+    "AutoCAD-Platform": "AutoCAD Platform Guide",
+    "AutoCAD-Installation-Header": "AutoCAD Installation Guide",
+}
+
+ALL_GUIDES: dict[str, str] = {**GUIDES, **WEB_GUIDES, **ACD_GUIDES}
