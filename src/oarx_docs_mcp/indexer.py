@@ -47,3 +47,32 @@ def parse_html_file(path: Path) -> dict[str, Any] | None:
         "text": text,
         "path": str(path),
     }
+
+
+def chunk_text(text: str, chunk_size: int = 800, overlap: int = 200) -> list[str]:
+    """Split text into overlapping chunks by character count."""
+    text = text.strip()
+    if not text:
+        return []
+    if len(text) <= chunk_size:
+        return [text]
+
+    chunks: list[str] = []
+    start = 0
+    while start < len(text):
+        end = start + chunk_size
+
+        if end < len(text):
+            last_space = text.rfind(" ", start, end)
+            if last_space > start:
+                end = last_space
+
+        chunk = text[start:end].strip()
+        if chunk:
+            chunks.append(chunk)
+
+        start += chunk_size - overlap
+        if start <= (end - chunk_size + overlap):
+            start = end
+
+    return chunks

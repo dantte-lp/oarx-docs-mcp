@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from oarx_docs_mcp.indexer import extract_chm, parse_html_file
+from oarx_docs_mcp.indexer import chunk_text, extract_chm, parse_html_file
 
 
 def test_extract_chm_calls_7z(tmp_path: Path) -> None:
@@ -53,3 +53,27 @@ def test_parse_html_file_skips_non_content(tmp_path: Path) -> None:
     result = parse_html_file(html)
     assert result is not None
     assert "title" in result
+
+
+def test_chunk_text_short() -> None:
+    """Short text returns a single chunk."""
+    chunks = chunk_text("Hello world", chunk_size=100, overlap=20)
+    assert len(chunks) == 1
+    assert chunks[0] == "Hello world"
+
+
+def test_chunk_text_splits_long() -> None:
+    """Long text is split into overlapping chunks."""
+    text = " ".join(f"word{i}" for i in range(200))
+    chunks = chunk_text(text, chunk_size=100, overlap=20)
+    assert len(chunks) > 1
+    # Chunks should overlap
+    for i in range(len(chunks) - 1):
+        end_words = set(chunks[i].split()[-5:])
+        start_words = set(chunks[i + 1].split()[:5])
+        assert end_words & start_words, "Chunks should overlap"
+
+
+def test_chunk_text_empty() -> None:
+    chunks = chunk_text("", chunk_size=100, overlap=20)
+    assert chunks == []
