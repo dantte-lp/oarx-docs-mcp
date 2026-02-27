@@ -73,3 +73,44 @@ async def search_docs(query: str, guide: str | None = None, limit: int = 10) -> 
             })
 
     return json.dumps({"query": query, "results": results}, indent=2)
+
+
+@mcp.tool()
+async def lookup_class(class_name: str, guide: str | None = None) -> str:
+    """Look up a specific class or function by name in ObjectARX documentation.
+
+    Args:
+        class_name: Exact or partial class/function name (e.g. "AcDbLine", "acedCommand").
+        guide: Optional guide filter (e.g. "arxref", "arxmgd").
+
+    Returns:
+        JSON with all documentation chunks for the matched class/function.
+    """
+    collection = _get_collection()
+
+    where_filter: dict[str, Any] = {"title": {"$contains": class_name}}
+    if guide:
+        where_filter = {"$and": [{"title": {"$contains": class_name}}, {"guide": guide}]}
+
+    raw = collection.get(
+        where=where_filter,
+        limit=50,
+    )
+
+    if not raw["ids"]:
+        fallback: str = await search_docs(query=class_name, guide=guide, limit=10)
+        return fallback
+
+    metadatas = raw["metadatas"]
+    documents = raw["documents"]
+    chunks = []
+    if metadatas and documents:
+        for i in range(len(raw["ids"])):
+            chunks.append({
+                "title": metadatas[i]["title"],
+                "guide": metadatas[i]["guide"],
+                "source_file": metadatas[i]["source_file"],
+                "text": documents[i],
+            })
+
+    return json.dumps({"class_name": class_name, "chunks": chunks}, indent=2)
