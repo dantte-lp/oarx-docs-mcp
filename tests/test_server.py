@@ -20,10 +20,12 @@ async def test_search_docs_returns_results() -> None:
     mock_results = {
         "ids": [["arxref:AcDbLine:0", "arxref:AcDbCircle:0"]],
         "documents": [["AcDbLine represents a line", "AcDbCircle represents a circle"]],
-        "metadatas": [[
-            {"guide": "arxref", "title": "AcDbLine Class", "source_file": "AcDbLine.htm"},
-            {"guide": "arxref", "title": "AcDbCircle Class", "source_file": "AcDbCircle.htm"},
-        ]],
+        "metadatas": [
+            [
+                {"guide": "arxref", "title": "AcDbLine Class", "source_file": "AcDbLine.htm"},
+                {"guide": "arxref", "title": "AcDbCircle Class", "source_file": "AcDbCircle.htm"},
+            ]
+        ],
         "distances": [[0.1, 0.3]],
     }
 

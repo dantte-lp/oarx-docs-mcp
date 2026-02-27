@@ -64,13 +64,15 @@ async def search_docs(query: str, guide: str | None = None, limit: int = 10) -> 
     distances = raw["distances"]
     if ids and documents and metadatas and distances:
         for i in range(len(ids[0])):
-            results.append({
-                "title": metadatas[0][i]["title"],
-                "guide": metadatas[0][i]["guide"],
-                "source_file": metadatas[0][i]["source_file"],
-                "text": documents[0][i],
-                "score": round(1 - distances[0][i], 4),
-            })
+            results.append(
+                {
+                    "title": metadatas[0][i]["title"],
+                    "guide": metadatas[0][i]["guide"],
+                    "source_file": metadatas[0][i]["source_file"],
+                    "text": documents[0][i],
+                    "score": round(1 - distances[0][i], 4),
+                }
+            )
 
     return json.dumps({"query": query, "results": results}, indent=2)
 
@@ -106,11 +108,13 @@ async def lookup_class(class_name: str, guide: str | None = None) -> str:
     chunks = []
     if metadatas and documents:
         for i in range(len(raw["ids"])):
-            chunks.append({
-                "title": metadatas[i]["title"],
-                "guide": metadatas[i]["guide"],
-                "source_file": metadatas[i]["source_file"],
-                "text": documents[i],
-            })
+            chunks.append(
+                {
+                    "title": metadatas[i]["title"],
+                    "guide": metadatas[i]["guide"],
+                    "source_file": metadatas[i]["source_file"],
+                    "text": documents[i],
+                }
+            )
 
     return json.dumps({"class_name": class_name, "chunks": chunks}, indent=2)
