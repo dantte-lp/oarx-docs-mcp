@@ -1,0 +1,9 @@
+{
+  "name": "oarx-docs",
+  "description": "ObjectARX 2026 documentation integration — skills, commands, and hooks for C++, .NET, and AutoLISP development with Autodesk ObjectARX",
+  "version": "0.1.0",
+  "author": {
+    "name": "CAD-2"
+  },
+  "license": "MIT"
+}
