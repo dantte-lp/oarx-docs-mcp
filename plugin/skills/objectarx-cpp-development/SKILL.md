@@ -34,10 +34,11 @@ Guide for writing correct C++ ObjectARX code using the oarx-docs MCP server.
 Every database object must be opened before access and closed after:
 
 ```cpp
-// PREFERRED: Smart pointer (RAII)
+// PREFERRED: Smart pointer (RAII) — AcDbObjectPointer or AcDbSmartObjectPointer
 AcDbObjectPointer<AcDbLine> pLine(lineId, AcDb::kForRead);
 if (pLine.openStatus() != Acad::eOk) { /* handle error */ }
 // pLine auto-closes on scope exit
+// AcDbSmartObjectPointer<T> is similar but uses reference counting
 
 // ALTERNATIVE: Manual open/close
 AcDbLine* pLine = nullptr;
