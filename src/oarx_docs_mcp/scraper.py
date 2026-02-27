@@ -6,27 +6,39 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from oarx_docs_mcp.config import CLOUDHELP_BASE, TOC_URL, WEB_GUIDES, Settings
+from oarx_docs_mcp.config import (
+    ACD_GUIDES,
+    ACD_TOC_URL,
+    CLOUDHELP_BASE,
+    TOC_URL,
+    WEB_GUIDES,
+    Settings,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+PRODUCTS: list[tuple[str, dict[str, str]]] = [
+    (TOC_URL, WEB_GUIDES),
+    (ACD_TOC_URL, ACD_GUIDES),
+]
 
-def fetch_toc(timeout: float = 30.0) -> dict[str, Any]:
+
+def fetch_toc(toc_url: str, timeout: float = 30.0) -> dict[str, Any]:
     """Download and parse the TOC JSON from Autodesk help."""
-    resp = httpx.get(TOC_URL, timeout=timeout, follow_redirects=True)
+    resp = httpx.get(toc_url, timeout=timeout, follow_redirects=True)
     resp.raise_for_status()
     result: dict[str, Any] = resp.json()
     return result
 
 
-def extract_guide_urls(toc: dict[str, Any]) -> dict[str, list[str]]:
+def extract_guide_urls(toc: dict[str, Any], guides: dict[str, str]) -> dict[str, list[str]]:
     """Extract HTML page URLs from TOC, grouped by guide section.
 
     Returns a dict mapping guide section name (e.g. "AutoCAD-AutoLISP")
     to a list of absolute URLs.
     """
-    guide_urls: dict[str, list[str]] = {name: [] for name in WEB_GUIDES}
+    guide_urls: dict[str, list[str]] = {name: [] for name in guides}
 
     def walk(node: dict[str, Any] | list[Any]) -> None:
         if isinstance(node, list):
@@ -92,29 +104,30 @@ def run_scraper(settings: Settings | None = None) -> None:
 
     settings.extract_dir.mkdir(parents=True, exist_ok=True)
 
-    print("Fetching TOC from Autodesk help...")
-    toc = fetch_toc()
-
-    guide_urls = extract_guide_urls(toc)
-
     total_downloaded = 0
-    for guide_name, desc in WEB_GUIDES.items():
-        urls = guide_urls.get(guide_name, [])
-        if not urls:
-            print(f"Skipping {guide_name}: no URLs found in TOC")
-            continue
+    for toc_url, guides in PRODUCTS:
+        print(f"\nFetching TOC from {toc_url}...")
+        toc = fetch_toc(toc_url)
 
-        guide_dir = settings.extract_dir / guide_name
-        existing = sum(1 for f in guide_dir.glob("*.htm*")) if guide_dir.exists() else 0
-        if existing >= len(urls):
-            print(f"Skipping {guide_name}: already downloaded ({existing} files)")
-            total_downloaded += existing
-            continue
+        guide_urls = extract_guide_urls(toc, guides)
 
-        print(f"Downloading {guide_name} ({desc}): {len(urls)} pages...")
-        count = download_guide(guide_name, urls, settings.extract_dir)
-        print(f"  {count}/{len(urls)} files downloaded")
-        total_downloaded += count
+        for guide_name, desc in guides.items():
+            urls = guide_urls.get(guide_name, [])
+            if not urls:
+                print(f"Skipping {guide_name}: no URLs found in TOC")
+                continue
+
+            guide_dir = settings.extract_dir / guide_name
+            existing = sum(1 for f in guide_dir.glob("*.htm*")) if guide_dir.exists() else 0
+            if existing >= len(urls):
+                print(f"Skipping {guide_name}: already downloaded ({existing} files)")
+                total_downloaded += existing
+                continue
+
+            print(f"Downloading {guide_name} ({desc}): {len(urls)} pages...")
+            count = download_guide(guide_name, urls, settings.extract_dir)
+            print(f"  {count}/{len(urls)} files downloaded")
+            total_downloaded += count
 
     print(f"\nDone! Total: {total_downloaded} web doc files in {settings.extract_dir}")
 
