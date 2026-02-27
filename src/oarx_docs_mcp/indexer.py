@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 from typing import TYPE_CHECKING, Any
 
+import chromadb
 from bs4 import BeautifulSoup
+
+from oarx_docs_mcp.config import GUIDES, Settings
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from chromadb.api.types import Metadata
 
 
 def extract_chm(chm_path: Path, output_dir: Path) -> Path:
@@ -76,3 +82,92 @@ def chunk_text(text: str, chunk_size: int = 800, overlap: int = 200) -> list[str
             start = end
 
     return chunks
+
+
+def index_guide(
+    guide_dir: Path,
+    guide_name: str,
+    collection: chromadb.Collection,
+    chunk_size: int = 800,
+    chunk_overlap: int = 200,
+) -> int:
+    """Index all HTML files from an extracted guide directory into ChromaDB.
+
+    Returns the number of chunks indexed.
+    """
+    htm_files = sorted(guide_dir.rglob("*.htm")) + sorted(guide_dir.rglob("*.html"))
+    total_chunks = 0
+    batch_ids: list[str] = []
+    batch_docs: list[str] = []
+    batch_meta: list[Metadata] = []
+
+    for htm_file in htm_files:
+        parsed = parse_html_file(htm_file)
+        if parsed is None or len(parsed["text"]) < 50:
+            continue
+
+        chunks = chunk_text(parsed["text"], chunk_size=chunk_size, overlap=chunk_overlap)
+
+        for i, chunk in enumerate(chunks):
+            doc_id = f"{guide_name}:{htm_file.stem}:{i}"
+            batch_ids.append(doc_id)
+            batch_docs.append(chunk)
+            batch_meta.append(
+                {
+                    "guide": guide_name,
+                    "title": parsed["title"],
+                    "source_file": htm_file.name,
+                }
+            )
+            total_chunks += 1
+
+            # Batch insert every 500 chunks
+            if len(batch_ids) >= 500:
+                collection.add(ids=batch_ids, documents=batch_docs, metadatas=batch_meta)
+                batch_ids, batch_docs, batch_meta = [], [], []
+
+    # Final batch
+    if batch_ids:
+        collection.add(ids=batch_ids, documents=batch_docs, metadatas=batch_meta)
+
+    return total_chunks
+
+
+def run_indexer(settings: Settings | None = None) -> None:
+    """Run the full indexing pipeline: extract CHMs -> parse -> store in ChromaDB."""
+    if settings is None:
+        settings = Settings()
+
+    settings.extract_dir.mkdir(parents=True, exist_ok=True)
+    settings.chromadb_dir.mkdir(parents=True, exist_ok=True)
+
+    client = chromadb.PersistentClient(path=str(settings.chromadb_dir))
+    with contextlib.suppress(ValueError):
+        client.delete_collection("oarx_docs")
+    collection = client.create_collection(
+        name="oarx_docs",
+        metadata={"hnsw:space": "cosine"},
+    )
+
+    total = 0
+    for chm_name in GUIDES:
+        chm_path = settings.chm_dir / f"{chm_name}.chm"
+        if not chm_path.exists():
+            print(f"Skipping {chm_name}: {chm_path} not found")
+            continue
+
+        guide_dir = settings.extract_dir / chm_name
+        if not guide_dir.exists():
+            print(f"Extracting {chm_name}...")
+            extract_chm(chm_path, guide_dir)
+
+        print(f"Indexing {chm_name}...")
+        count = index_guide(guide_dir, chm_name, collection, settings.chunk_size, settings.chunk_overlap)
+        print(f"  {count} chunks indexed")
+        total += count
+
+    print(f"\nDone! Total: {total} chunks in ChromaDB at {settings.chromadb_dir}")
+
+
+if __name__ == "__main__":
+    run_indexer()

@@ -1,11 +1,11 @@
 """Tests for indexer module."""
 
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from oarx_docs_mcp.indexer import chunk_text, extract_chm, parse_html_file
+from oarx_docs_mcp.indexer import chunk_text, extract_chm, index_guide, parse_html_file
 
 
 def test_extract_chm_calls_7z(tmp_path: Path) -> None:
@@ -77,3 +77,24 @@ def test_chunk_text_splits_long() -> None:
 def test_chunk_text_empty() -> None:
     chunks = chunk_text("", chunk_size=100, overlap=20)
     assert chunks == []
+
+
+def test_index_guide_stores_chunks(tmp_path: Path) -> None:
+    """index_guide should parse HTML files and store chunks in ChromaDB collection."""
+    guide_dir = tmp_path / "extracted" / "arxdev"
+    guide_dir.mkdir(parents=True)
+    (guide_dir / "page1.htm").write_text(
+        "<html><head><title>Getting Started</title></head>"
+        "<body><h1>Getting Started</h1><p>This is the ObjectARX getting started guide. "
+        "It covers installation and basic usage of the SDK.</p></body></html>",
+        encoding="utf-8",
+    )
+
+    collection = MagicMock()
+    count = index_guide(guide_dir, "arxdev", collection, chunk_size=500, chunk_overlap=100)
+
+    assert count > 0
+    collection.add.assert_called()
+    call_kwargs = collection.add.call_args
+    assert len(call_kwargs.kwargs["documents"]) > 0
+    assert all("arxdev" in m["guide"] for m in call_kwargs.kwargs["metadatas"])
