@@ -16,7 +16,7 @@ from oarx_docs_mcp.retriever import (
     dense_search,
     load_bm25,
     reciprocal_rank_fusion,
-    rerank,
+    rerank as rerank_docs,
 )
 
 logger = logging.getLogger(__name__)
@@ -53,7 +53,7 @@ async def search_docs(
     guide: str | None = None,
     limit: int = 10,
     search_mode: str = "hybrid",
-    rerank: bool = False,
+    rerank: bool = True,
 ) -> str:
     """Semantic search across ObjectARX 2026 documentation.
 
@@ -62,7 +62,7 @@ async def search_docs(
         guide: Optional guide filter (e.g. "arxref", "arxdev", "arxmgd").
         limit: Maximum number of results (default 10).
         search_mode: Search mode - "dense", "sparse", or "hybrid" (default).
-        rerank: Whether to apply cross-encoder reranking (default false).
+        rerank: Whether to apply cross-encoder reranking (default true).
 
     Returns:
         JSON with ranked results including title, text chunk, guide, and relevance score.
@@ -144,7 +144,7 @@ def _rerank_results(
     top_k: int,
 ) -> list[tuple[str, float]]:
     """Apply cross-encoder reranking."""
-    return rerank(
+    return rerank_docs(
         query,
         doc_ids,
         documents,
