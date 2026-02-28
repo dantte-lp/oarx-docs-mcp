@@ -76,6 +76,29 @@ def reciprocal_rank_fusion(
     return sorted(scores.items(), key=lambda x: x[1], reverse=True)
 
 
+def title_boost(
+    query: str,
+    doc_ids: list[str],
+    metadatas: list[dict[str, str]],
+) -> list[tuple[str, float]]:
+    """Score documents by query-term overlap with title. Returns (doc_id, score) pairs.
+
+    Score = fraction of query tokens found in title (case-insensitive).
+    Only returns docs with score > 0.
+    """
+    tokens = set(query.lower().split())
+    scored: list[tuple[str, float]] = []
+    for doc_id, meta in zip(doc_ids, metadatas):
+        title = meta.get("title", "").lower()
+        title_tokens = set(title.split())
+        overlap = len(tokens & title_tokens)
+        if overlap > 0:
+            score = overlap / len(tokens)
+            scored.append((doc_id, score))
+    scored.sort(key=lambda x: x[1], reverse=True)
+    return scored
+
+
 def rerank(
     query: str,
     doc_ids: list[str],

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 import chromadb
@@ -17,6 +18,7 @@ from oarx_docs_mcp.retriever import (
     load_bm25,
     reciprocal_rank_fusion,
     rerank as rerank_docs,
+    title_boost,
 )
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,48 @@ mcp = FastMCP("oarx-docs")
 _settings = Settings()
 
 _collection: chromadb.Collection | None = None
+
+# AutoLISP function names that are common English words — need guide boosting
+_AUTOLISP_FUNCTIONS = frozenset({
+    "car", "cdr", "cons", "list", "append", "apply", "eval", "read", "type",
+    "open", "close", "load", "print", "set", "not", "and", "or", "if",
+    "while", "repeat", "foreach", "lambda", "defun", "setq", "getvar",
+    "setvar", "command", "prompt", "alert", "strlen", "strcat", "substr",
+    "ssget", "ssname", "sslength", "ssadd", "ssdel", "ssmemb",
+    "entget", "entmod", "entmake", "entmakex", "entdel", "entnext", "entlast",
+    "getpoint", "getint", "getreal", "getstring", "getdist", "getangle",
+    "getcorner", "getkword", "initget",
+    "mapcar", "vl-load-com", "vl-catch-all-apply", "vlax-get-acad-object",
+    "ssgetfirst", "car", "cadr", "caddr",
+})
+
+# Patterns that suggest the query is about AutoLISP
+_AUTOLISP_PATTERNS = re.compile(
+    r"\b(autolisp|lisp|defun|setq|ssget|entget|entmake|vl-|vlax-|vlr-|dcl)\b",
+    re.IGNORECASE,
+)
+
+# Patterns that suggest ObjectARX C++ API
+_ARXREF_PATTERN = re.compile(r"\bAc[A-Z][a-z]")
+
+
+def _detect_guide_hint(query: str) -> str | None:
+    """Detect likely guide from query content for better search targeting."""
+    q_lower = query.lower().strip()
+
+    # Explicit .NET/C# mention → boost managed guides
+    if ".net" in q_lower or "c#" in q_lower or "managed" in q_lower:
+        return "dotnet"
+
+    # AutoLISP function name as standalone query
+    if q_lower in _AUTOLISP_FUNCTIONS or q_lower.replace("-", "") in _AUTOLISP_FUNCTIONS:
+        return "autolisp"
+
+    # AutoLISP pattern in query
+    if _AUTOLISP_PATTERNS.search(query):
+        return "autolisp"
+
+    return None
 
 
 def _get_collection() -> chromadb.Collection:
@@ -71,6 +115,11 @@ async def search_docs(
     effective_limit = min(limit, 50)
     where: dict[str, Any] | None = {"guide": guide} if guide else None
 
+    # Auto-detect guide hint for better targeting (only when no explicit guide filter)
+    guide_hint = _detect_guide_hint(query) if not guide else None
+    autolisp_guides = {"AutoCAD-AutoLISP", "AutoCAD-AutoLISP-Reference", "AutoCAD-AutoLISP-Tutorials"}
+    dotnet_guides = {"arxmgd", "arxmgd_dev"}
+
     # Determine candidate pool size (fetch more if reranking)
     fetch_k = max(effective_limit * 5, 50) if rerank else max(effective_limit, 50)
 
@@ -79,14 +128,47 @@ async def search_docs(
     if search_mode == "sparse":
         ranked_ids = _sparse_search(query, fetch_k)
     elif search_mode == "dense":
-        ranked_ids = dense_search(query, collection, top_k=fetch_k, where=where)
+        # If guide hint detected, also run guide-filtered dense search
+        boost_guides_dense: set[str] | None = None
+        if guide_hint == "autolisp" and not where:
+            boost_guides_dense = autolisp_guides
+        elif guide_hint == "dotnet" and not where:
+            boost_guides_dense = dotnet_guides
+
+        if boost_guides_dense:
+            unfiltered = dense_search(query, collection, top_k=fetch_k)
+            filtered_results: list[tuple[str, float]] = []
+            for ag in boost_guides_dense:
+                filtered_results.extend(
+                    dense_search(query, collection, top_k=fetch_k, where={"guide": ag})
+                )
+            ranked_ids = reciprocal_rank_fusion(unfiltered, filtered_results)
+        else:
+            ranked_ids = dense_search(query, collection, top_k=fetch_k, where=where)
     else:
         # hybrid: BM25 + dense + RRF
         dense_results = dense_search(query, collection, top_k=fetch_k, where=where)
         try:
             bm25, doc_ids = load_bm25(_settings.bm25_path)
             sparse_results = bm25_search(query, bm25, doc_ids, top_k=fetch_k)
-            ranked_ids = reciprocal_rank_fusion(dense_results, sparse_results)
+
+            rrf_lists: list[list[tuple[str, float]]] = [dense_results, sparse_results]
+
+            # Guide-specific boost: add filtered results as extra RRF input
+            if not where:
+                boost_guides: set[str] | None = None
+                if guide_hint == "autolisp":
+                    boost_guides = autolisp_guides
+                elif guide_hint == "dotnet":
+                    boost_guides = dotnet_guides
+
+                if boost_guides:
+                    guide_filtered = [(did, s) for did, s in sparse_results
+                                      if any(did.startswith(g + ":") for g in boost_guides)]
+                    if guide_filtered:
+                        rrf_lists.append(guide_filtered)
+
+            ranked_ids = reciprocal_rank_fusion(*rrf_lists)
         except FileNotFoundError:
             logger.warning("BM25 index not found at %s, falling back to dense-only search", _settings.bm25_path)
             ranked_ids = dense_results
@@ -113,6 +195,15 @@ async def search_docs(
     # Apply guide filter for non-dense modes (sparse/hybrid don't filter in retrieval)
     if guide and search_mode != "dense":
         doc_lookup = {doc_id: data for doc_id, data in doc_lookup.items() if data["metadata"].get("guide") == guide}
+
+    # Title boosting: re-rank using title-match as additional signal
+    if doc_lookup:
+        boost_ids = list(doc_lookup.keys())
+        boost_metas = [doc_lookup[did]["metadata"] for did in boost_ids]
+        title_scores = title_boost(query, boost_ids, boost_metas)
+        if title_scores:
+            # Re-fuse original ranking with title scores
+            ranked_ids = reciprocal_rank_fusion(ranked_ids, title_scores)
 
     # Preserve ranking order from fusion
     ordered_ids = [doc_id for doc_id, _ in ranked_ids if doc_id in doc_lookup]
@@ -189,14 +280,31 @@ async def lookup_class(class_name: str, guide: str | None = None) -> str:
     """
     collection = _get_collection()
 
-    where_filter: dict[str, Any] = {"title": {"$contains": class_name}}
-    if guide:
-        where_filter = {"$and": [{"title": {"$contains": class_name}}, {"guide": guide}]}
+    # Try multiple title variants (exact match — $contains broken in ChromaDB 1.x)
+    title_variants = [class_name, f"{class_name} Class"]
+    raw: dict[str, Any] = {"ids": [], "metadatas": [], "documents": []}
 
-    raw = collection.get(
-        where=where_filter,
-        limit=50,
-    )
+    for variant in title_variants:
+        where_filter: dict[str, Any] = {"title": variant}
+        if guide:
+            where_filter = {"$and": [{"title": variant}, {"guide": guide}]}
+        result = collection.get(where=where_filter, limit=50)
+        if result["ids"]:
+            raw = result
+            break
+
+    # If exact match failed, try ID-prefix lookup (e.g. "arxref:AcDbLine:*")
+    if not raw["ids"]:
+        prefix = f"{guide}:{class_name}:" if guide else f"arxref:{class_name}:"
+        all_ids = collection.get(limit=0)["ids"]  # empty fetch to avoid loading docs
+        # Build candidate IDs from known prefix patterns
+        candidate_ids = [did for did in _get_doc_ids(collection) if did.startswith(prefix)]
+        if not candidate_ids and not guide:
+            # Try without guide prefix
+            candidate_ids = [did for did in _get_doc_ids(collection)
+                             if f":{class_name}:" in did]
+        if candidate_ids:
+            raw = collection.get(ids=candidate_ids[:50])
 
     if not raw["ids"]:
         fallback: str = await search_docs(query=class_name, guide=guide, limit=10)
@@ -217,3 +325,15 @@ async def lookup_class(class_name: str, guide: str | None = None) -> str:
             )
 
     return json.dumps({"class_name": class_name, "chunks": chunks}, indent=2)
+
+
+_doc_ids_cache: list[str] | None = None
+
+
+def _get_doc_ids(collection: chromadb.Collection) -> list[str]:
+    """Get all document IDs from collection (cached)."""
+    global _doc_ids_cache
+    if _doc_ids_cache is None:
+        # Fetch all IDs without loading documents/embeddings
+        _doc_ids_cache = collection.get(include=[])["ids"]
+    return _doc_ids_cache
