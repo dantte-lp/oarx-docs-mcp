@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from oarx_docs_mcp.config import Settings
+from oarx_docs_mcp.config import ALL_GUIDES, OFFLINE_CHM_GUIDES, OFFLINE_HELP_DIR, Settings
 
 OARX_ENV_VARS = [
     "OARX_CHM_DIR",
@@ -52,3 +52,18 @@ def test_reranker_model_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OARX_RERANKER_MODEL", "custom/reranker")
     s = Settings()
     assert s.reranker_model == "custom/reranker"
+
+
+def test_offline_help_dir_default() -> None:
+    assert "Offline Help" in str(OFFLINE_HELP_DIR)
+
+
+def test_offline_chm_guides_defined() -> None:
+    assert "AdRefMan" in OFFLINE_CHM_GUIDES
+    assert "acetutil" in OFFLINE_CHM_GUIDES
+    assert "ole_err" in OFFLINE_CHM_GUIDES
+
+
+def test_all_guides_includes_offline() -> None:
+    assert "ACD-Offline" in ALL_GUIDES
+    assert "offline-AdRefMan" in ALL_GUIDES

@@ -96,4 +96,25 @@ ACD_GUIDES: dict[str, str] = {
     "AutoCAD-Installation-Header": "AutoCAD Installation Guide",
 }
 
-ALL_GUIDES: dict[str, str] = {**GUIDES, **WEB_GUIDES, **ACD_GUIDES}
+OFFLINE_HELP_DIR = Path(
+    os.environ.get(
+        "OARX_OFFLINE_HELP_DIR",
+        "C:/Program Files/Autodesk/Offline Help for AutoCAD 2026 - English/Help",
+    )
+)
+
+OFFLINE_WRAPPED_DIR = "wrapped-filesACD"
+
+OFFLINE_CHM_GUIDES: dict[str, str] = {
+    "AdRefMan": "AutoCAD Reference Manual",
+    "acetutil": "ACETUTIL Express Tools Reference",
+    "ole_err": "OLE Error Reference",
+}
+
+ALL_GUIDES: dict[str, str] = {
+    **GUIDES,
+    **WEB_GUIDES,
+    **ACD_GUIDES,
+    "ACD-Offline": "AutoCAD 2026 Offline Help",
+    **{f"offline-{k}": v for k, v in OFFLINE_CHM_GUIDES.items()},
+}
