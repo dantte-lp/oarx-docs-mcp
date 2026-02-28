@@ -49,8 +49,39 @@ _AUTOLISP_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
-# Patterns that suggest ObjectARX C++ API
-_ARXREF_PATTERN = re.compile(r"\bAc[A-Z][a-z]")
+# Pattern for ObjectARX C++ API names (CamelCase starting with Ac)
+_ARXREF_PATTERN = re.compile(r"^Ac[A-Z][a-zA-Z0-9]+$")
+
+# Conceptual term → API class name expansion
+_QUERY_SYNONYMS: dict[str, list[str]] = {
+    "hatch": ["AcDbHatch"],
+    "line": ["AcDbLine"],
+    "circle": ["AcDbCircle"],
+    "arc": ["AcDbArc"],
+    "spline": ["AcDbSpline"],
+    "ellipse": ["AcDbEllipse"],
+    "polyline": ["AcDbPolyline"],
+    "text": ["AcDbText", "AcDbMText"],
+    "mtext": ["AcDbMText"],
+    "dimension": ["AcDbDimension"],
+    "block": ["AcDbBlockReference", "AcDbBlockTableRecord"],
+    "layer": ["AcDbLayerTableRecord"],
+    "viewport": ["AcDbViewport"],
+    "table": ["AcDbTable"],
+    "region": ["AcDbRegion"],
+    "solid": ["AcDb3dSolid", "AcDbSolid"],
+    "entity": ["AcDbEntity"],
+    "object": ["AcDbObject"],
+    "database": ["AcDbDatabase"],
+    "reactor": ["AcEditorReactor", "AcDbObjectReactor"],
+    "transaction": ["AcTransaction"],
+    "jig": ["AcEdJig"],
+    "command": ["AcEdCommand"],
+    "point": ["AcGePoint3d"],
+    "vector": ["AcGeVector3d"],
+    "matrix": ["AcGeMatrix3d"],
+    "curve": ["AcDbCurve"],
+}
 
 
 def _detect_guide_hint(query: str) -> str | None:
@@ -70,6 +101,17 @@ def _detect_guide_hint(query: str) -> str | None:
         return "autolisp"
 
     return None
+
+
+def _expand_query(query: str) -> list[str]:
+    """Expand query with API class name synonyms."""
+    tokens = query.lower().split()
+    expansions: list[str] = []
+    for token in tokens:
+        clean = token.rstrip("s.,;:!?")
+        if clean in _QUERY_SYNONYMS:
+            expansions.extend(_QUERY_SYNONYMS[clean])
+    return expansions
 
 
 def _get_collection() -> chromadb.Collection:
@@ -97,7 +139,7 @@ async def search_docs(
     guide: str | None = None,
     limit: int = 10,
     search_mode: str = "hybrid",
-    rerank: bool = True,
+    rerank: bool = False,
 ) -> str:
     """Semantic search across ObjectARX 2026 documentation.
 
@@ -106,7 +148,7 @@ async def search_docs(
         guide: Optional guide filter (e.g. "arxref", "arxdev", "arxmgd").
         limit: Maximum number of results (default 10).
         search_mode: Search mode - "dense", "sparse", or "hybrid" (default).
-        rerank: Whether to apply cross-encoder reranking (default true).
+        rerank: Whether to apply cross-encoder reranking (default false).
 
     Returns:
         JSON with ranked results including title, text chunk, guide, and relevance score.
@@ -115,10 +157,24 @@ async def search_docs(
     effective_limit = min(limit, 50)
     where: dict[str, Any] | None = {"guide": guide} if guide else None
 
+    # API name fast-path: if query looks like a CamelCase API name, pin exact match first
+    api_pin: list[tuple[str, float]] = []
+    if _ARXREF_PATTERN.match(query.strip()):
+        pin_id = f"arxref:{query.strip()}:0"
+        try:
+            pin_result = collection.get(ids=[pin_id])
+            if pin_result["ids"]:
+                api_pin = [(pin_id, 999.0)]  # high score to stay on top
+        except Exception:
+            pass
+
     # Auto-detect guide hint for better targeting (only when no explicit guide filter)
     guide_hint = _detect_guide_hint(query) if not guide else None
     autolisp_guides = {"AutoCAD-AutoLISP", "AutoCAD-AutoLISP-Reference", "AutoCAD-AutoLISP-Tutorials"}
     dotnet_guides = {"arxmgd", "arxmgd_dev"}
+
+    # Query expansion: add API class names for conceptual terms
+    expanded_terms = _expand_query(query)
 
     # Determine candidate pool size (fetch more if reranking)
     fetch_k = max(effective_limit * 5, 50) if rerank else max(effective_limit, 50)
@@ -168,6 +224,20 @@ async def search_docs(
                     if guide_filtered:
                         rrf_lists.append(guide_filtered)
 
+                # AutoLISP Reference priority: boost Reference over Tutorials
+                if guide_hint == "autolisp":
+                    ref_only = [(did, s) for did, s in sparse_results
+                                if did.startswith("AutoCAD-AutoLISP-Reference:")]
+                    if ref_only:
+                        rrf_lists.append(ref_only)
+
+            # Query expansion: add expanded query BM25 results
+            if expanded_terms and not where:
+                expanded_query = " ".join(expanded_terms)
+                expansion_results = bm25_search(expanded_query, bm25, doc_ids, top_k=fetch_k)
+                if expansion_results:
+                    rrf_lists.append(expansion_results)
+
             ranked_ids = reciprocal_rank_fusion(*rrf_lists)
         except FileNotFoundError:
             logger.warning("BM25 index not found at %s, falling back to dense-only search", _settings.bm25_path)
@@ -205,11 +275,24 @@ async def search_docs(
             # Re-fuse original ranking with title scores
             ranked_ids = reciprocal_rank_fusion(ranked_ids, title_scores)
 
+    # API name fast-path: prepend pinned result, deduplicate
+    if api_pin:
+        pin_id = api_pin[0][0]
+        if pin_id not in doc_lookup:
+            # Fetch pinned doc data
+            pin_data = collection.get(ids=[pin_id], include=["documents", "metadatas"])
+            if pin_data["ids"] and pin_data["documents"] and pin_data["metadatas"]:
+                doc_lookup[pin_id] = {
+                    "text": pin_data["documents"][0],
+                    "metadata": pin_data["metadatas"][0],
+                }
+        ranked_ids = api_pin + [(did, s) for did, s in ranked_ids if did != pin_id]
+
     # Preserve ranking order from fusion
     ordered_ids = [doc_id for doc_id, _ in ranked_ids if doc_id in doc_lookup]
 
-    # Optional reranking
-    if rerank and ordered_ids:
+    # Optional reranking (skip for pinned API results to preserve fast-path)
+    if rerank and ordered_ids and not api_pin:
         ordered_docs = [doc_lookup[doc_id]["text"] for doc_id in ordered_ids]
         reranked = _rerank_results(query, ordered_ids, ordered_docs, effective_limit)
         results = _build_results(reranked, doc_lookup)

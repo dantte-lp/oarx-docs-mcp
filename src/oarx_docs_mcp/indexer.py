@@ -92,16 +92,178 @@ def parse_html_content(html: str, source: str) -> dict[str, Any] | None:
     }
 
 
-def parse_html_file(path: Path) -> dict[str, Any] | None:
+def _extract_sections(html: str) -> list[tuple[str, str]]:
+    """Extract (heading, body_text) sections from HTML.
+
+    Splits content at heading boundaries (h1-h4 and Doc-O-Matic Element14/Element99).
+    Returns a list of (section_heading, section_text) tuples.
+    """
+    soup = BeautifulSoup(html, "lxml")
+
+    for tag in soup(["script", "style", "nav"]):
+        tag.decompose()
+
+    # Heading selectors: standard h1-h4 + Doc-O-Matic section headers
+    heading_tags = {"h1", "h2", "h3", "h4"}
+    # Doc-O-Matic uses div.Element14 and div.Element99 as section headers
+    doc_o_matic_classes = {"Element14", "Element99"}
+
+    def is_heading(tag: Any) -> bool:
+        if tag.name in heading_tags:
+            return True
+        if tag.name == "div":
+            classes = tag.get("class", [])
+            return bool(set(classes) & doc_o_matic_classes)
+        return False
+
+    # Walk through the body collecting sections
+    body = soup.find("body") or soup
+    sections: list[tuple[str, str]] = []
+    current_heading = ""
+    current_parts: list[str] = []
+
+    for element in body.descendants:
+        if not hasattr(element, "name") or element.name is None:
+            # NavigableString
+            continue
+        if is_heading(element):
+            # Flush previous section
+            text = "\n".join(current_parts).strip()
+            if text:
+                sections.append((current_heading, text))
+            current_heading = element.get_text(strip=True)
+            current_parts = []
+        elif element.name in ("p", "pre", "li", "td", "th", "dt", "dd", "div"):
+            # Only collect leaf-level block elements (skip if they contain headings)
+            if not element.find(heading_tags) and not element.find(
+                "div", class_=lambda c: c and set(c if isinstance(c, list) else [c]) & doc_o_matic_classes
+            ):
+                txt = element.get_text(separator=" ", strip=True)
+                if txt and txt not in "\n".join(current_parts):
+                    current_parts.append(txt)
+
+    # Flush last section
+    text = "\n".join(current_parts).strip()
+    if text:
+        sections.append((current_heading, text))
+
+    return sections
+
+
+def parse_html_sections(html: str, source: str) -> dict[str, Any] | None:
+    """Parse HTML and extract structured sections with title and metadata.
+
+    Returns dict with 'title', 'sections' [(heading, text)], 'path', and metadata.
+    Falls back to flat text if no sections are found.
+    """
+    soup = BeautifulSoup(html, "lxml")
+
+    title_tag = soup.find("title")
+    title = title_tag.get_text(strip=True) if title_tag else ""
+
+    metas: dict[str, str] = {}
+    for m in soup.find_all("meta"):
+        name = m.get("name", "")
+        if name:
+            metas[name] = m.get("content", "")
+
+    sections = _extract_sections(html)
+
+    # Calculate total text length
+    total_len = sum(len(t) for _, t in sections)
+    if total_len < 50:
+        return None
+
+    return {
+        "title": title,
+        "sections": sections,
+        "path": source,
+        "topic_type": metas.get("topic-type", ""),
+        "book": metas.get("book", ""),
+    }
+
+
+def chunk_sections(
+    title: str,
+    sections: list[tuple[str, str]],
+    chunk_size: int = 800,
+    overlap: int = 200,
+) -> list[str]:
+    """Create chunks from structured sections with title prefix.
+
+    Each chunk is prefixed with the page title for embedding context.
+    Consecutive small sections are merged until chunk_size is reached.
+    Oversized sections are split with char-based fallback.
+    """
+    if not sections:
+        return []
+
+    title_prefix = f"# {title}\n" if title else ""
+    prefix_len = len(title_prefix)
+    effective_size = chunk_size - prefix_len
+
+    if effective_size < 100:
+        title_prefix = ""
+        effective_size = chunk_size
+
+    chunks: list[str] = []
+    accumulator: list[str] = []
+    acc_len = 0
+
+    def flush() -> None:
+        nonlocal acc_len
+        if accumulator:
+            chunks.append(title_prefix + "\n".join(accumulator))
+            accumulator.clear()
+            acc_len = 0
+
+    for heading, body in sections:
+        section_header = f"## {heading}\n" if heading else ""
+        section_text = (section_header + body).strip()
+
+        if not section_text:
+            continue
+
+        section_len = len(section_text)
+
+        if section_len > effective_size:
+            # Flush accumulator first
+            flush()
+            # Split oversized section
+            sub_chunks = chunk_text(body, chunk_size=effective_size - len(section_header), overlap=overlap)
+            for sc in sub_chunks:
+                chunks.append(title_prefix + section_header + sc)
+        elif acc_len + section_len + 1 > effective_size:
+            # Adding this section would exceed limit — flush first
+            flush()
+            accumulator.append(section_text)
+            acc_len = section_len
+        else:
+            accumulator.append(section_text)
+            acc_len += section_len + 1  # +1 for newline separator
+
+    flush()
+
+    # Fallback if nothing produced
+    if not chunks:
+        full_text = "\n".join(f"{h}\n{t}" for h, t in sections)
+        return [title_prefix + c for c in chunk_text(full_text, chunk_size=effective_size, overlap=overlap)]
+
+    return chunks
+
+
+def parse_html_file(path: Path, *, sections: bool = False) -> dict[str, Any] | None:
     """Parse an HTML file and extract title, text content, and metadata."""
     try:
         content = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
+    if sections:
+        return parse_html_sections(content, str(path))
     return parse_html_content(content, str(path))
 
 
-def parse_wrapped_js(path: Path) -> dict[str, Any] | None:
+def parse_wrapped_js(path: Path, *, sections: bool = False) -> dict[str, Any] | None:
     """Parse a .htm.js wrapped topic file from Autodesk offline help.
 
     Format: var topic = "...escaped HTML...";
@@ -127,6 +289,8 @@ def parse_wrapped_js(path: Path) -> dict[str, Any] | None:
     html = html.replace("\\r\\n", "\n").replace("\\n", "\n")
     html = html.replace("\\t", "\t").replace("\\\\", "\\")
 
+    if sections:
+        return parse_html_sections(html, str(path))
     return parse_html_content(html, str(path))
 
 
@@ -163,8 +327,13 @@ def index_guide(
     collection: chromadb.Collection,
     chunk_size: int = 800,
     chunk_overlap: int = 200,
+    *,
+    section_aware: bool = True,
 ) -> int:
     """Index all HTML files from an extracted guide directory into ChromaDB.
+
+    When section_aware=True, splits content at HTML heading boundaries and
+    prepends the page title to each chunk for better embedding context.
 
     Returns the number of chunks indexed.
     """
@@ -175,11 +344,19 @@ def index_guide(
     batch_meta: list[Metadata] = []
 
     for htm_file in htm_files:
-        parsed = parse_html_file(htm_file)
-        if parsed is None or len(parsed["text"]) < 50:
-            continue
-
-        chunks = chunk_text(parsed["text"], chunk_size=chunk_size, overlap=chunk_overlap)
+        if section_aware:
+            parsed = parse_html_file(htm_file, sections=True)
+            if parsed is None:
+                continue
+            chunks = chunk_sections(
+                parsed["title"], parsed["sections"],
+                chunk_size=chunk_size, overlap=chunk_overlap,
+            )
+        else:
+            parsed = parse_html_file(htm_file)
+            if parsed is None or len(parsed["text"]) < 50:
+                continue
+            chunks = chunk_text(parsed["text"], chunk_size=chunk_size, overlap=chunk_overlap)
 
         for i, chunk in enumerate(chunks):
             doc_id = f"{guide_name}:{htm_file.stem}:{i}"
@@ -214,6 +391,8 @@ def index_offline_help(
     collection: chromadb.Collection,
     chunk_size: int = 800,
     chunk_overlap: int = 200,
+    *,
+    section_aware: bool = True,
 ) -> int:
     """Index AutoCAD 2026 Offline Help wrapped .htm.js files.
 
@@ -231,11 +410,19 @@ def index_offline_help(
     batch_meta: list[Metadata] = []
 
     for js_file in js_files:
-        parsed = parse_wrapped_js(js_file)
-        if parsed is None:
-            continue
-
-        chunks = chunk_text(parsed["text"], chunk_size=chunk_size, overlap=chunk_overlap)
+        if section_aware:
+            parsed = parse_wrapped_js(js_file, sections=True)
+            if parsed is None:
+                continue
+            chunks = chunk_sections(
+                parsed["title"], parsed["sections"],
+                chunk_size=chunk_size, overlap=chunk_overlap,
+            )
+        else:
+            parsed = parse_wrapped_js(js_file)
+            if parsed is None:
+                continue
+            chunks = chunk_text(parsed["text"], chunk_size=chunk_size, overlap=chunk_overlap)
 
         for i, chunk in enumerate(chunks):
             doc_id = f"ACD-Offline:{js_file.stem}:{i}"

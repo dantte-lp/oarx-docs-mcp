@@ -9,12 +9,14 @@ import pytest
 from oarx_docs_mcp.indexer import (
     BGEM3EmbeddingFunction,
     build_bm25_index,
+    chunk_sections,
     chunk_text,
     extract_chm,
     index_guide,
     index_offline_help,
     parse_html_content,
     parse_html_file,
+    parse_html_sections,
     parse_wrapped_js,
 )
 
@@ -281,3 +283,102 @@ def test_index_offline_help_skips_missing_dir(tmp_path: Path) -> None:
     count = index_offline_help(tmp_path, "nonexistent", collection)
     assert count == 0
     collection.add.assert_not_called()
+
+
+# --- Section-aware chunking tests ---
+
+
+def test_parse_html_sections_extracts_headings() -> None:
+    """parse_html_sections extracts structured sections from HTML headings."""
+    html = """<html><head><title>AcDbCircle</title></head><body>
+    <h1>AcDbCircle</h1>
+    <h2>Description</h2>
+    <p>Represents a circle entity in the drawing database.</p>
+    <h2>Members</h2>
+    <p>center(), radius(), setCenter(), setRadius()</p>
+    </body></html>"""
+    result = parse_html_sections(html, "AcDbCircle.html")
+    assert result is not None
+    assert result["title"] == "AcDbCircle"
+    assert len(result["sections"]) >= 2
+    headings = [h for h, _ in result["sections"]]
+    assert "Description" in headings
+    assert "Members" in headings
+
+
+def test_parse_html_sections_doc_o_matic() -> None:
+    """parse_html_sections handles Doc-O-Matic Element14 section headers."""
+    html = """<html><head><title>AcDbLine</title></head><body>
+    <div class="Element14">Class Hierarchy</div>
+    <p>AcRxObject &gt; AcDbObject &gt; AcDbEntity &gt; AcDbLine</p>
+    <div class="Element14">Description</div>
+    <p>The AcDbLine class represents the line entity.</p>
+    </body></html>"""
+    result = parse_html_sections(html, "AcDbLine.html")
+    assert result is not None
+    headings = [h for h, _ in result["sections"]]
+    assert "Class Hierarchy" in headings
+    assert "Description" in headings
+
+
+def test_chunk_sections_title_prefix() -> None:
+    """chunk_sections prepends page title to each chunk."""
+    sections = [("Description", "The AcDbLine class represents a line.")]
+    chunks = chunk_sections("AcDbLine", sections)
+    assert len(chunks) == 1
+    assert chunks[0].startswith("# AcDbLine\n")
+    assert "## Description" in chunks[0]
+
+
+def test_chunk_sections_merges_small_sections() -> None:
+    """Small consecutive sections are merged into one chunk."""
+    sections = [
+        ("Heading1", "Short text one."),
+        ("Heading2", "Short text two."),
+        ("Heading3", "Short text three."),
+    ]
+    chunks = chunk_sections("Title", sections, chunk_size=800)
+    # All three short sections should be merged into one chunk
+    assert len(chunks) == 1
+    assert "## Heading1" in chunks[0]
+    assert "## Heading2" in chunks[0]
+    assert "## Heading3" in chunks[0]
+
+
+def test_chunk_sections_splits_large_sections() -> None:
+    """A section exceeding chunk_size is split into multiple chunks."""
+    long_text = " ".join(f"word{i}" for i in range(500))
+    sections = [("LargeSection", long_text)]
+    chunks = chunk_sections("Title", sections, chunk_size=200, overlap=50)
+    assert len(chunks) > 1
+    # Each chunk should have the title prefix
+    for c in chunks:
+        assert c.startswith("# Title\n")
+        assert "## LargeSection" in c
+
+
+def test_chunk_sections_empty() -> None:
+    """Empty sections produce no chunks."""
+    chunks = chunk_sections("Title", [])
+    assert chunks == []
+
+
+def test_index_guide_section_aware(tmp_path: Path) -> None:
+    """index_guide with section_aware=True includes title prefix in chunks."""
+    guide_dir = tmp_path / "guide"
+    guide_dir.mkdir()
+    (guide_dir / "page.htm").write_text(
+        "<html><head><title>AcDbTest</title></head><body>"
+        "<h1>AcDbTest</h1>"
+        "<h2>Description</h2>"
+        "<p>This is a test class for verifying section-aware chunking works properly.</p>"
+        "</body></html>",
+        encoding="utf-8",
+    )
+
+    collection = MagicMock()
+    count = index_guide(guide_dir, "test", collection, section_aware=True)
+    assert count > 0
+    call_kwargs = collection.add.call_args
+    doc = call_kwargs.kwargs["documents"][0]
+    assert "# AcDbTest" in doc

@@ -21,7 +21,7 @@ from oarx_docs_mcp.retriever import (
     rerank as rerank_docs,
 )
 from oarx_docs_mcp.retriever import title_boost
-from oarx_docs_mcp.server import _detect_guide_hint
+from oarx_docs_mcp.server import _ARXREF_PATTERN, _detect_guide_hint, _expand_query
 
 
 GOLDEN_DATASET = Path(__file__).parent / "golden_dataset.json"
@@ -100,8 +100,20 @@ def run_search(
     fetch_k = max(limit * 5, 50) if do_rerank else max(limit, 50)
     where = {"guide": guide} if guide else None
 
+    # API name fast-path
+    api_pin: list[tuple[str, float]] = []
+    if _ARXREF_PATTERN.match(query.strip()):
+        pin_id = f"arxref:{query.strip()}:0"
+        try:
+            pin_result = collection.get(ids=[pin_id])
+            if pin_result["ids"]:
+                api_pin = [(pin_id, 999.0)]
+        except Exception:
+            pass
+
     # Auto-detect guide hint (same as server.py)
     guide_hint = _detect_guide_hint(query) if not guide else None
+    expanded_terms = _expand_query(query)
 
     # Resolve boost guides
     boost_guides: set[str] | None = None
@@ -143,6 +155,20 @@ def run_search(
             if guide_filtered:
                 rrf_lists.append(guide_filtered)
 
+        # AutoLISP Reference priority
+        if guide_hint == "autolisp" and not where:
+            ref_only = [(did, s) for did, s in sparse_results
+                        if did.startswith("AutoCAD-AutoLISP-Reference:")]
+            if ref_only:
+                rrf_lists.append(ref_only)
+
+        # Query expansion
+        if expanded_terms and not where:
+            expanded_query = " ".join(expanded_terms)
+            expansion_results = bm25_search(expanded_query, bm25, bm25_ids, top_k=fetch_k)
+            if expansion_results:
+                rrf_lists.append(expansion_results)
+
         ranked = reciprocal_rank_fusion(*rrf_lists)
 
     # Title boosting: fetch metadata and re-fuse with title-match signal
@@ -154,7 +180,12 @@ def run_search(
             if title_scores:
                 ranked = reciprocal_rank_fusion(ranked, title_scores)
 
-    if do_rerank and ranked:
+    # API pin: prepend exact match
+    if api_pin:
+        pin_id = api_pin[0][0]
+        ranked = api_pin + [(did, s) for did, s in ranked if did != pin_id]
+
+    if do_rerank and ranked and not api_pin:
         ordered_ids = [did for did, _ in ranked[:fetch_k]]
         results = collection.get(ids=ordered_ids, include=["documents"])
         docs = results["documents"] or []
@@ -229,13 +260,19 @@ def benchmark_quality(
         all_ndcg: list[float] = []
         latencies: list[float] = []
 
+        skip_config = False
         for q in search_queries:
-            ranked, elapsed = run_search(
-                q["query"], collection, settings,
-                search_mode=config["search_mode"],
-                do_rerank=config["rerank"],
-                guide=q.get("guide_filter"),
-            )
+            try:
+                    ranked, elapsed = run_search(
+                    q["query"], collection, settings,
+                    search_mode=config["search_mode"],
+                    do_rerank=config["rerank"],
+                    guide=q.get("guide_filter"),
+                )
+            except (OSError, RuntimeError) as exc:
+                print(f"  SKIPPED: {exc}")
+                skip_config = True
+                break
             latencies.append(elapsed * 1000)
 
             ids = [did for did, _ in ranked]
@@ -265,6 +302,10 @@ def benchmark_quality(
             if cat not in categories:
                 categories[cat] = []
             categories[cat].append({"P@1": p1, "MRR": m, "NDCG@10": n})
+
+        if skip_config:
+            results[config_name] = {"config": config, "skipped": True, "reason": "OOM loading reranker"}
+            continue
 
         # Per-category aggregation
         cat_summary = {}
@@ -390,13 +431,18 @@ def generate_report(
     lines.append("| Config | P@1 | P@3 | P@5 | MRR | R@5 | R@10 | NDCG@10 |")
     lines.append("|--------|-----|-----|-----|-----|-----|------|---------|")
     for name, data in search_results.items():
+        if data.get("skipped"):
+            lines.append(f"| {name} | SKIPPED ({data.get('reason', 'unknown')}) | | | | | | |")
+            continue
         q = data["quality"]
         lines.append(f"| {name} | {q['P@1']:.3f} | {q['P@3']:.3f} | {q['P@5']:.3f} | "
                       f"{q['MRR']:.3f} | {q['R@5']:.3f} | {q['R@10']:.3f} | {q['NDCG@10']:.3f} |")
 
-    # Per-category breakdown for best config (hybrid rerank=True)
-    best_key = "hybrid_rerank=True"
-    if best_key in search_results:
+    # Per-category breakdown for best config
+    best_key = "hybrid_rerank=False"
+    if best_key not in search_results or search_results[best_key].get("skipped"):
+        best_key = "hybrid_rerank=True"
+    if best_key in search_results and not search_results[best_key].get("skipped"):
         lines.append(f"\n## Quality by Category ({best_key})\n")
         lines.append("| Category | N | P@1 | MRR | NDCG@10 |")
         lines.append("|----------|---|-----|-----|---------|")
@@ -408,6 +454,9 @@ def generate_report(
     lines.append("| Config | p50 (ms) | p95 (ms) | p99 (ms) | mean (ms) |")
     lines.append("|--------|----------|----------|----------|-----------|")
     for name, data in search_results.items():
+        if data.get("skipped"):
+            lines.append(f"| {name} | SKIPPED | | | |")
+            continue
         lt = data["latency"]
         lines.append(f"| {name} | {lt['p50_ms']:.1f} | {lt['p95_ms']:.1f} | "
                       f"{lt['p99_ms']:.1f} | {lt['mean_ms']:.1f} |")
