@@ -1,11 +1,19 @@
 """Tests for indexer module."""
 
+import pickle
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from oarx_docs_mcp.indexer import chunk_text, extract_chm, index_guide, parse_html_file
+from oarx_docs_mcp.indexer import (
+    BGEM3EmbeddingFunction,
+    build_bm25_index,
+    chunk_text,
+    extract_chm,
+    index_guide,
+    parse_html_file,
+)
 
 
 def test_extract_chm_calls_7z(tmp_path: Path) -> None:
@@ -98,3 +106,42 @@ def test_index_guide_stores_chunks(tmp_path: Path) -> None:
     call_kwargs = collection.add.call_args
     assert len(call_kwargs.kwargs["documents"]) > 0
     assert all("arxdev" in m["guide"] for m in call_kwargs.kwargs["metadatas"])
+
+
+def test_build_bm25_index(tmp_path: Path) -> None:
+    """build_bm25_index creates a pickle file with BM25 index and doc_ids."""
+    mock_collection = MagicMock()
+    mock_collection.get.return_value = {
+        "ids": ["doc1", "doc2"],
+        "documents": ["hello world foo", "bar baz qux"],
+    }
+
+    bm25_path = tmp_path / "bm25_index.pkl"
+    build_bm25_index(mock_collection, bm25_path)
+
+    assert bm25_path.exists()
+    with bm25_path.open("rb") as f:
+        data = pickle.load(f)
+    assert "bm25" in data
+    assert data["doc_ids"] == ["doc1", "doc2"]
+
+
+def test_build_bm25_index_no_documents(tmp_path: Path) -> None:
+    """build_bm25_index skips when no documents exist."""
+    mock_collection = MagicMock()
+    mock_collection.get.return_value = {
+        "ids": [],
+        "documents": [],
+    }
+
+    bm25_path = tmp_path / "bm25_index.pkl"
+    build_bm25_index(mock_collection, bm25_path)
+
+    assert not bm25_path.exists()
+
+
+def test_bgem3_embedding_function_lazy_load() -> None:
+    """BGEM3EmbeddingFunction should not load model on init."""
+    ef = BGEM3EmbeddingFunction(model_name="BAAI/bge-m3")
+    assert ef._model is None
+    assert ef._model_name == "BAAI/bge-m3"

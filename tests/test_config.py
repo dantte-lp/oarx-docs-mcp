@@ -12,6 +12,8 @@ OARX_ENV_VARS = [
     "OARX_EMBEDDING_MODEL",
     "OARX_CHUNK_SIZE",
     "OARX_CHUNK_OVERLAP",
+    "OARX_RERANKER_MODEL",
+    "OARX_BM25_INDEX",
 ]
 
 
@@ -23,9 +25,11 @@ def test_default_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.data_dir == Path("/app/data")
     assert settings.chromadb_dir == Path("/app/data/chromadb")
     assert settings.extract_dir == Path("/app/data/extracted")
-    assert settings.embedding_model == "all-MiniLM-L6-v2"
+    assert settings.embedding_model == "BAAI/bge-m3"
     assert settings.chunk_size == 800
     assert settings.chunk_overlap == 200
+    assert settings.reranker_model == "BAAI/bge-reranker-v2-m3"
+    assert settings.bm25_path == Path("/app/data/bm25_index.pkl")
 
 
 def test_settings_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -36,3 +40,15 @@ def test_settings_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.chm_dir == Path("/custom/docs")
     assert s.data_dir == Path("/custom/data")
     assert s.chunk_size == 500
+
+
+def test_bm25_path_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OARX_BM25_INDEX", "/custom/bm25.pkl")
+    s = Settings()
+    assert s.bm25_path == Path("/custom/bm25.pkl")
+
+
+def test_reranker_model_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OARX_RERANKER_MODEL", "custom/reranker")
+    s = Settings()
+    assert s.reranker_model == "custom/reranker"

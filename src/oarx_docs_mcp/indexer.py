@@ -1,14 +1,16 @@
-"""Indexer: CHM/web HTML -> chunks -> ChromaDB."""
+"""Indexer: CHM/web HTML -> chunks -> ChromaDB + BM25."""
 
 from __future__ import annotations
 
 import contextlib
+import pickle
 import subprocess
 from typing import TYPE_CHECKING, Any
 
 import chromadb
 from bs4 import BeautifulSoup
-from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
+from chromadb import Documents, EmbeddingFunction, Embeddings
+from rank_bm25 import BM25Okapi
 
 from oarx_docs_mcp.config import ACD_GUIDES, GUIDES, WEB_GUIDES, Settings
 
@@ -16,6 +18,26 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from chromadb.api.types import Metadata
+
+
+class BGEM3EmbeddingFunction(EmbeddingFunction[Documents]):
+    """ChromaDB embedding function using BGE-M3."""
+
+    def __init__(self, model_name: str = "BAAI/bge-m3") -> None:
+        self._model_name = model_name
+        self._model: Any = None
+
+    def _get_model(self) -> Any:
+        if self._model is None:
+            from FlagEmbedding import BGEM3FlagModel
+
+            self._model = BGEM3FlagModel(self._model_name, use_fp16=True)
+        return self._model
+
+    def __call__(self, input: Documents) -> Embeddings:
+        model = self._get_model()
+        result = model.encode(list(input), return_dense=True)
+        return result["dense_vecs"].tolist()
 
 
 def extract_chm(chm_path: Path, output_dir: Path, seven_zip_path: str = "7z") -> Path:
@@ -132,6 +154,30 @@ def index_guide(
     return total_chunks
 
 
+def build_bm25_index(collection: chromadb.Collection, bm25_path: Path) -> None:
+    """Build a BM25 index from all documents in the ChromaDB collection and save to disk."""
+    print("Building BM25 index...")
+    # Fetch all documents from the collection
+    all_data = collection.get(include=["documents"])
+    doc_ids: list[str] = list(all_data["ids"])
+    documents: list[str] = list(all_data["documents"]) if all_data["documents"] else []
+
+    if not documents:
+        print("  No documents found, skipping BM25 index")
+        return
+
+    # Tokenize documents for BM25
+    tokenized = [doc.lower().split() for doc in documents]
+    bm25 = BM25Okapi(tokenized)
+
+    # Save BM25 index
+    bm25_path.parent.mkdir(parents=True, exist_ok=True)
+    with bm25_path.open("wb") as f:
+        pickle.dump({"bm25": bm25, "doc_ids": doc_ids}, f)
+
+    print(f"  BM25 index saved: {len(doc_ids)} documents -> {bm25_path}")
+
+
 def run_indexer(settings: Settings | None = None) -> None:
     """Run the full indexing pipeline: extract CHMs -> parse -> store in ChromaDB."""
     if settings is None:
@@ -141,7 +187,7 @@ def run_indexer(settings: Settings | None = None) -> None:
     settings.chromadb_dir.mkdir(parents=True, exist_ok=True)
 
     client = chromadb.PersistentClient(path=str(settings.chromadb_dir))
-    embedding_fn = SentenceTransformerEmbeddingFunction(model_name=settings.embedding_model)
+    embedding_fn = BGEM3EmbeddingFunction(model_name=settings.embedding_model)
 
     with contextlib.suppress(ValueError, chromadb.errors.NotFoundError):
         client.delete_collection("oarx_docs")
@@ -205,6 +251,9 @@ def run_indexer(settings: Settings | None = None) -> None:
         total += count
 
     print(f"\nDone! Total: {total} chunks in ChromaDB at {settings.chromadb_dir}")
+
+    # Build BM25 index
+    build_bm25_index(collection, settings.bm25_path)
 
 
 if __name__ == "__main__":

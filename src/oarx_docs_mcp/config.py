@@ -29,10 +29,14 @@ class Settings:
 
     chm_dir: Path = field(default_factory=lambda: Path(os.environ.get("OARX_CHM_DIR", "/docs")))
     data_dir: Path = field(default_factory=lambda: Path(os.environ.get("OARX_DATA_DIR", "/app/data")))
-    embedding_model: str = field(default_factory=lambda: os.environ.get("OARX_EMBEDDING_MODEL", "all-MiniLM-L6-v2"))
+    embedding_model: str = field(default_factory=lambda: os.environ.get("OARX_EMBEDDING_MODEL", "BAAI/bge-m3"))
     chunk_size: int = field(default_factory=lambda: int(os.environ.get("OARX_CHUNK_SIZE", "800")))
     chunk_overlap: int = field(default_factory=lambda: int(os.environ.get("OARX_CHUNK_OVERLAP", "200")))
     seven_zip_path: str = field(default_factory=_default_7z_path)
+    reranker_model: str = field(
+        default_factory=lambda: os.environ.get("OARX_RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
+    )
+    bm25_index_path: str = field(default_factory=lambda: os.environ.get("OARX_BM25_INDEX", ""))
 
     @property
     def chromadb_dir(self) -> Path:
@@ -41,6 +45,12 @@ class Settings:
     @property
     def extract_dir(self) -> Path:
         return self.data_dir / "extracted"
+
+    @property
+    def bm25_path(self) -> Path:
+        if self.bm25_index_path:
+            return Path(self.bm25_index_path)
+        return self.data_dir / "bm25_index.pkl"
 
 
 GUIDES: dict[str, str] = {
