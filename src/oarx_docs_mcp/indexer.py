@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import pickle
+import re
 import subprocess
 from typing import TYPE_CHECKING, Any
 
@@ -54,28 +55,71 @@ def extract_chm(chm_path: Path, output_dir: Path, seven_zip_path: str = "7z") ->
     return output_dir
 
 
+def parse_html_content(html: str, source: str) -> dict[str, Any] | None:
+    """Parse an HTML string and extract title, text, and metadata."""
+    soup = BeautifulSoup(html, "lxml")
+
+    title_tag = soup.find("title")
+    title = title_tag.get_text(strip=True) if title_tag else ""
+
+    for tag in soup(["script", "style", "nav"]):
+        tag.decompose()
+
+    text = soup.get_text(separator="\n", strip=True)
+    if len(text) < 50:
+        return None
+
+    metas: dict[str, str] = {}
+    for m in soup.find_all("meta"):
+        name = m.get("name", "")
+        if name:
+            metas[name] = m.get("content", "")
+
+    return {
+        "title": title,
+        "text": text,
+        "path": source,
+        "topic_type": metas.get("topic-type", ""),
+        "book": metas.get("book", ""),
+    }
+
+
 def parse_html_file(path: Path) -> dict[str, Any] | None:
     """Parse an HTML file and extract title, text content, and metadata."""
     try:
         content = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
+    return parse_html_content(content, str(path))
 
-    soup = BeautifulSoup(content, "lxml")
 
-    title_tag = soup.find("title")
-    title = title_tag.get_text(strip=True) if title_tag else path.stem
+def parse_wrapped_js(path: Path) -> dict[str, Any] | None:
+    """Parse a .htm.js wrapped topic file from Autodesk offline help.
 
-    for tag in soup(["script", "style", "nav"]):
-        tag.decompose()
+    Format: var topic = "...escaped HTML...";
+    Optionally followed by a // SIG // signature block.
+    """
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
 
-    text = soup.get_text(separator="\n", strip=True)
+    # Strip signature block
+    sig_idx = content.find("// SIG //")
+    if sig_idx != -1:
+        content = content[:sig_idx]
 
-    return {
-        "title": title,
-        "text": text,
-        "path": str(path),
-    }
+    # Extract HTML from JS wrapper
+    match = re.match(r'^var\s+topic\s*=\s*"(.*)";\s*$', content.strip(), re.DOTALL)
+    if not match:
+        return None
+
+    html = match.group(1)
+    html = html.replace('\\"', '"').replace("\\'", "'")
+    html = html.replace("\\r\\n", "\n").replace("\\n", "\n")
+    html = html.replace("\\t", "\t").replace("\\\\", "\\")
+
+    return parse_html_content(html, str(path))
 
 
 def chunk_text(text: str, chunk_size: int = 800, overlap: int = 200) -> list[str]:

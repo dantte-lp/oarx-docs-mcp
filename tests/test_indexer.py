@@ -12,7 +12,9 @@ from oarx_docs_mcp.indexer import (
     chunk_text,
     extract_chm,
     index_guide,
+    parse_html_content,
     parse_html_file,
+    parse_wrapped_js,
 )
 
 
@@ -55,12 +57,12 @@ def test_parse_html_file(tmp_path: Path) -> None:
     assert "AcDbLine* pLine" in result["text"]
 
 
-def test_parse_html_file_skips_non_content(tmp_path: Path) -> None:
+def test_parse_html_file_skips_short_content(tmp_path: Path) -> None:
+    """parse_html_file now returns None for content shorter than 50 chars."""
     html = tmp_path / "nav.htm"
     html.write_text("<html><body><ul><li>Link1</li></ul></body></html>", encoding="utf-8")
     result = parse_html_file(html)
-    assert result is not None
-    assert "title" in result
+    assert result is None
 
 
 def test_chunk_text_short() -> None:
@@ -145,3 +147,68 @@ def test_bgem3_embedding_function_lazy_load() -> None:
     ef = BGEM3EmbeddingFunction(model_name="BAAI/bge-m3")
     assert ef._model is None
     assert ef._model_name == "BAAI/bge-m3"
+
+
+def test_parse_html_content_extracts_text() -> None:
+    html = """<html><head><title>LINE Command</title>
+    <meta name="topic-type" content="reference">
+    <meta name="book" content="GeneralUser">
+    </head><body><h1>LINE</h1>
+    <p>Creates a series of contiguous line segments. Each segment is a line object.</p>
+    </body></html>"""
+    result = parse_html_content(html, "test.htm")
+    assert result is not None
+    assert result["title"] == "LINE Command"
+    assert "contiguous line segments" in result["text"]
+    assert result["topic_type"] == "reference"
+    assert result["book"] == "GeneralUser"
+
+
+def test_parse_html_content_returns_none_for_short_text() -> None:
+    html = "<html><body><p>Hi</p></body></html>"
+    result = parse_html_content(html, "short.htm")
+    assert result is None
+
+
+def test_parse_wrapped_js(tmp_path: Path) -> None:
+    js_file = tmp_path / "GUID-ABC.htm.js"
+    html_content = (
+        "<html><head><title>CIRCLE Command</title>"
+        '<meta name="topic-type" content="reference">'
+        '<meta name="book" content="GeneralUser">'
+        "</head><body><h1>CIRCLE</h1>"
+        "<p>Creates a circle. You can specify the center and radius.</p>"
+        "</body></html>"
+    )
+    escaped = html_content.replace('"', '\\"')
+    js_file.write_text(f'var topic = "{escaped}";', encoding="utf-8")
+
+    result = parse_wrapped_js(js_file)
+    assert result is not None
+    assert result["title"] == "CIRCLE Command"
+    assert "center and radius" in result["text"]
+    assert result["topic_type"] == "reference"
+
+
+def test_parse_wrapped_js_with_signature(tmp_path: Path) -> None:
+    js_file = tmp_path / "GUID-XYZ.htm.js"
+    html = (
+        "<html><head><title>ARC</title></head><body>"
+        "<p>Creates an arc. Specify three points on the arc circumference.</p>"
+        "</body></html>"
+    )
+    escaped = html.replace('"', '\\"')
+    content = f'var topic = "{escaped}";\n// SIG // Begin signature block\n// SIG // more sig data'
+    js_file.write_text(content, encoding="utf-8")
+
+    result = parse_wrapped_js(js_file)
+    assert result is not None
+    assert result["title"] == "ARC"
+    assert "circumference" in result["text"]
+
+
+def test_parse_wrapped_js_returns_none_for_invalid(tmp_path: Path) -> None:
+    js_file = tmp_path / "bad.htm.js"
+    js_file.write_text("not a valid wrapped file", encoding="utf-8")
+    result = parse_wrapped_js(js_file)
+    assert result is None
