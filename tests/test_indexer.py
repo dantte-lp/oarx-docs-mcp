@@ -12,6 +12,7 @@ from oarx_docs_mcp.indexer import (
     chunk_text,
     extract_chm,
     index_guide,
+    index_offline_help,
     parse_html_content,
     parse_html_file,
     parse_wrapped_js,
@@ -212,3 +213,47 @@ def test_parse_wrapped_js_returns_none_for_invalid(tmp_path: Path) -> None:
     js_file.write_text("not a valid wrapped file", encoding="utf-8")
     result = parse_wrapped_js(js_file)
     assert result is None
+
+
+def test_index_offline_help(tmp_path: Path) -> None:
+    """index_offline_help should parse .htm.js files and store chunks."""
+    wrapped_dir = tmp_path / "wrapped-filesACD"
+    wrapped_dir.mkdir()
+
+    html = (
+        "<html><head><title>MOVE Command</title>"
+        '<meta name="topic-type" content="reference">'
+        '<meta name="book" content="GeneralUser">'
+        "</head><body><h1>MOVE</h1>"
+        "<p>Moves objects a specified distance in a specified direction.</p>"
+        "</body></html>"
+    )
+    escaped = html.replace('"', '\\"')
+    (wrapped_dir / "GUID-MOVE.htm.js").write_text(
+        f'var topic = "{escaped}";',
+        encoding="utf-8",
+    )
+
+    collection = MagicMock()
+    count = index_offline_help(
+        tmp_path,
+        "wrapped-filesACD",
+        collection,
+        chunk_size=500,
+        chunk_overlap=100,
+    )
+
+    assert count > 0
+    collection.add.assert_called()
+    call_kwargs = collection.add.call_args
+    meta = call_kwargs.kwargs["metadatas"][0]
+    assert meta["guide"] == "ACD-Offline"
+    assert meta["topic_type"] == "reference"
+    assert meta["book"] == "GeneralUser"
+
+
+def test_index_offline_help_skips_missing_dir(tmp_path: Path) -> None:
+    collection = MagicMock()
+    count = index_offline_help(tmp_path, "nonexistent", collection)
+    assert count == 0
+    collection.add.assert_not_called()

@@ -13,7 +13,15 @@ from bs4 import BeautifulSoup
 from chromadb import Documents, EmbeddingFunction, Embeddings
 from rank_bm25 import BM25Okapi
 
-from oarx_docs_mcp.config import ACD_GUIDES, GUIDES, WEB_GUIDES, Settings
+from oarx_docs_mcp.config import (
+    ACD_GUIDES,
+    GUIDES,
+    OFFLINE_CHM_GUIDES,
+    OFFLINE_HELP_DIR,
+    OFFLINE_WRAPPED_DIR,
+    WEB_GUIDES,
+    Settings,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -198,6 +206,60 @@ def index_guide(
     return total_chunks
 
 
+def index_offline_help(
+    offline_dir: Path,
+    wrapped_subdir: str,
+    collection: chromadb.Collection,
+    chunk_size: int = 800,
+    chunk_overlap: int = 200,
+) -> int:
+    """Index AutoCAD 2026 Offline Help wrapped .htm.js files.
+
+    Returns the number of chunks indexed.
+    """
+    wrapped_dir = offline_dir / wrapped_subdir
+    if not wrapped_dir.exists():
+        print(f"Skipping offline help: {wrapped_dir} not found")
+        return 0
+
+    js_files = sorted(wrapped_dir.glob("*.htm.js"))
+    total_chunks = 0
+    batch_ids: list[str] = []
+    batch_docs: list[str] = []
+    batch_meta: list[Metadata] = []
+
+    for js_file in js_files:
+        parsed = parse_wrapped_js(js_file)
+        if parsed is None:
+            continue
+
+        chunks = chunk_text(parsed["text"], chunk_size=chunk_size, overlap=chunk_overlap)
+
+        for i, chunk in enumerate(chunks):
+            doc_id = f"ACD-Offline:{js_file.stem}:{i}"
+            batch_ids.append(doc_id)
+            batch_docs.append(chunk)
+            batch_meta.append(
+                {
+                    "guide": "ACD-Offline",
+                    "title": parsed["title"],
+                    "source_file": js_file.name,
+                    "topic_type": parsed.get("topic_type", ""),
+                    "book": parsed.get("book", ""),
+                }
+            )
+            total_chunks += 1
+
+            if len(batch_ids) >= 500:
+                collection.add(ids=batch_ids, documents=batch_docs, metadatas=batch_meta)
+                batch_ids, batch_docs, batch_meta = [], [], []
+
+    if batch_ids:
+        collection.add(ids=batch_ids, documents=batch_docs, metadatas=batch_meta)
+
+    return total_chunks
+
+
 def build_bm25_index(collection: chromadb.Collection, bm25_path: Path) -> None:
     """Build a BM25 index from all documents in the ChromaDB collection and save to disk."""
     print("Building BM25 index...")
@@ -293,6 +355,34 @@ def run_indexer(settings: Settings | None = None) -> None:
         count = index_guide(guide_dir, acd_name, collection, settings.chunk_size, settings.chunk_overlap)
         print(f"  {count} chunks indexed")
         total += count
+
+    # Index AutoCAD 2026 Offline Help (wrapped JS files)
+    if OFFLINE_HELP_DIR.exists():
+        print(f"Indexing AutoCAD 2026 Offline Help from {OFFLINE_HELP_DIR}...")
+        count = index_offline_help(
+            OFFLINE_HELP_DIR, OFFLINE_WRAPPED_DIR, collection, settings.chunk_size, settings.chunk_overlap
+        )
+        print(f"  {count} chunks indexed")
+        total += count
+
+        # Index CHM files from offline help
+        for chm_name in OFFLINE_CHM_GUIDES:
+            chm_path = OFFLINE_HELP_DIR / f"{chm_name}.chm"
+            if not chm_path.exists():
+                print(f"Skipping offline CHM {chm_name}: not found")
+                continue
+            guide_dir = settings.extract_dir / f"offline-{chm_name}"
+            if not guide_dir.exists():
+                print(f"Extracting offline CHM {chm_name}...")
+                extract_chm(chm_path, guide_dir, settings.seven_zip_path)
+            print(f"Indexing offline-{chm_name}...")
+            count = index_guide(
+                guide_dir, f"offline-{chm_name}", collection, settings.chunk_size, settings.chunk_overlap
+            )
+            print(f"  {count} chunks indexed")
+            total += count
+    else:
+        print(f"Skipping offline help: {OFFLINE_HELP_DIR} not found")
 
     print(f"\nDone! Total: {total} chunks in ChromaDB at {settings.chromadb_dir}")
 
