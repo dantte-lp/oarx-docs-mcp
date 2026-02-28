@@ -309,13 +309,12 @@ def run_indexer(settings: Settings | None = None) -> None:
 
     # Index CHM-extracted guides
     for chm_name in GUIDES:
-        chm_path = settings.chm_dir / f"{chm_name}.chm"
-        if not chm_path.exists():
-            print(f"Skipping {chm_name}: {chm_path} not found")
-            continue
-
         guide_dir = settings.extract_dir / chm_name
         if not guide_dir.exists():
+            chm_path = settings.chm_dir / f"{chm_name}.chm"
+            if not chm_path.exists():
+                print(f"Skipping {chm_name}: {chm_path} not found and no extracted dir")
+                continue
             print(f"Extracting {chm_name}...")
             extract_chm(chm_path, guide_dir, settings.seven_zip_path)
 
