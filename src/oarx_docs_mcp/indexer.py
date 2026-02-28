@@ -190,6 +190,8 @@ def index_guide(
                     "guide": guide_name,
                     "title": parsed["title"],
                     "source_file": htm_file.name,
+                    "topic_type": parsed.get("topic_type", ""),
+                    "book": parsed.get("book", ""),
                 }
             )
             total_chunks += 1

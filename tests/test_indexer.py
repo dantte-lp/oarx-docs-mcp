@@ -111,6 +111,30 @@ def test_index_guide_stores_chunks(tmp_path: Path) -> None:
     assert all("arxdev" in m["guide"] for m in call_kwargs.kwargs["metadatas"])
 
 
+def test_index_guide_includes_topic_type_and_book(tmp_path: Path) -> None:
+    """index_guide should include topic_type and book in metadata."""
+    guide_dir = tmp_path / "extracted" / "test_guide"
+    guide_dir.mkdir(parents=True)
+    (guide_dir / "page1.htm").write_text(
+        "<html><head><title>Test Page</title>"
+        '<meta name="topic-type" content="concept">'
+        '<meta name="book" content="DevGuide">'
+        "</head><body><h1>Test</h1>"
+        "<p>This is a test page with enough content for indexing purposes.</p>"
+        "</body></html>",
+        encoding="utf-8",
+    )
+
+    collection = MagicMock()
+    count = index_guide(guide_dir, "test_guide", collection, chunk_size=500, chunk_overlap=100)
+
+    assert count > 0
+    call_kwargs = collection.add.call_args
+    meta = call_kwargs.kwargs["metadatas"][0]
+    assert meta["topic_type"] == "concept"
+    assert meta["book"] == "DevGuide"
+
+
 def test_build_bm25_index(tmp_path: Path) -> None:
     """build_bm25_index creates a pickle file with BM25 index and doc_ids."""
     mock_collection = MagicMock()
