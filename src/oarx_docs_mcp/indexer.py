@@ -10,7 +10,7 @@ import chromadb
 from bs4 import BeautifulSoup
 from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
 
-from oarx_docs_mcp.config import GUIDES, WEB_GUIDES, Settings
+from oarx_docs_mcp.config import ACD_GUIDES, GUIDES, WEB_GUIDES, Settings
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -184,6 +184,23 @@ def run_indexer(settings: Settings | None = None) -> None:
 
         print(f"Indexing {web_name}...")
         count = index_guide(guide_dir, web_name, collection, settings.chunk_size, settings.chunk_overlap)
+        print(f"  {count} chunks indexed")
+        total += count
+
+    # Index ACD (AutoCAD Help) guides
+    for acd_name in ACD_GUIDES:
+        guide_dir = settings.extract_dir / acd_name
+        if not guide_dir.exists():
+            print(f"Skipping {acd_name}: not downloaded (run scraper first)")
+            continue
+
+        htm_count = sum(1 for _ in guide_dir.rglob("*.htm")) + sum(1 for _ in guide_dir.rglob("*.html"))
+        if htm_count == 0:
+            print(f"Skipping {acd_name}: no HTML files found")
+            continue
+
+        print(f"Indexing {acd_name}...")
+        count = index_guide(guide_dir, acd_name, collection, settings.chunk_size, settings.chunk_overlap)
         print(f"  {count} chunks indexed")
         total += count
 
