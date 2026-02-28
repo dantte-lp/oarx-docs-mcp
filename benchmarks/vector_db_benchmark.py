@@ -7,6 +7,8 @@ Loads embeddings from existing ChromaDB, then benchmarks each DB:
 1. Index N documents with 1024-dim vectors
 2. Run 100 queries, measure latency percentiles
 3. Report memory and disk usage
+
+Milvus and Weaviate run via Podman containers (auto-started/stopped).
 """
 
 from __future__ import annotations
@@ -15,12 +17,15 @@ import argparse
 import json
 import shutil
 import statistics
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
 import chromadb
 import numpy as np
+
+PODMAN = "C:/Users/user/AppData/Local/Programs/podman/podman.exe"
 
 
 BENCHMARK_DIR = Path("benchmarks/data")
@@ -44,8 +49,8 @@ def load_sample_data(
 
     data = col.get(limit=limit, include=["documents", "embeddings"])
     ids: list[str] = list(data["ids"])
-    docs: list[str] = list(data["documents"]) if data["documents"] else []
-    embeddings: list[list[float]] = list(data["embeddings"]) if data["embeddings"] else []
+    docs: list[str] = list(data["documents"]) if data["documents"] is not None else []
+    embeddings: list[list[float]] = [e.tolist() if hasattr(e, "tolist") else list(e) for e in data["embeddings"]] if data["embeddings"] is not None else []
 
     return ids, embeddings, docs
 
@@ -163,7 +168,44 @@ def bench_lancedb(
     }
 
 
-# --- Milvus Lite ---
+# --- Milvus (Podman) ---
+
+MILVUS_CONTAINER = "bench-milvus"
+MILVUS_PORT = 19530
+
+
+def _start_milvus() -> None:
+    """Start Milvus Standalone via Podman."""
+    # Stop if already running
+    subprocess.run([PODMAN, "rm", "-f", MILVUS_CONTAINER], capture_output=True)
+    subprocess.run(
+        [
+            PODMAN, "run", "-d",
+            "--name", MILVUS_CONTAINER,
+            "-p", f"{MILVUS_PORT}:19530",
+            "-p", "9091:9091",
+            "-e", "ETCD_USE_EMBED=true",
+            "-e", "COMMON_STORAGETYPE=local",
+            "milvusdb/milvus:v2.5.27",
+            "milvus", "run", "standalone",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    # Wait for Milvus to be ready
+    from pymilvus import MilvusClient
+    for _ in range(30):
+        try:
+            c = MilvusClient(uri=f"http://localhost:{MILVUS_PORT}")
+            c.list_collections()
+            return
+        except Exception:
+            time.sleep(2)
+    raise TimeoutError("Milvus did not start within 60s")
+
+
+def _stop_milvus() -> None:
+    subprocess.run([PODMAN, "rm", "-f", MILVUS_CONTAINER], capture_output=True)
 
 
 def bench_milvus(
@@ -174,48 +216,97 @@ def bench_milvus(
 ) -> dict[str, Any]:
     from pymilvus import MilvusClient
 
-    db_path = BENCHMARK_DIR / "bench_milvus.db"
-    if db_path.exists():
-        db_path.unlink()
+    print("  Starting Milvus container...")
+    _start_milvus()
 
-    client = MilvusClient(str(db_path))
+    try:
+        client = MilvusClient(uri=f"http://localhost:{MILVUS_PORT}")
 
-    # Index
-    start = time.perf_counter()
-    client.create_collection(
-        collection_name="bench",
-        dimension=len(embeddings[0]),
-        metric_type="COSINE",
-    )
-    batch = 500
-    for i in range(0, len(ids), batch):
-        data = [
-            {"id": j, "vector": embeddings[j], "text": docs[j]} for j in range(i, min(i + batch, len(ids)))
-        ]
-        client.insert(collection_name="bench", data=data)
-    index_time = time.perf_counter() - start
+        # Drop if exists
+        if client.has_collection("bench"):
+            client.drop_collection("bench")
 
-    # Query
-    def query_fn(q: list[float], top_k: int) -> list[str]:
-        result = client.search(
+        # Index
+        start = time.perf_counter()
+        client.create_collection(
             collection_name="bench",
-            data=[q],
-            limit=top_k,
-            output_fields=["text"],
+            dimension=len(embeddings[0]),
+            metric_type="COSINE",
         )
-        return [str(r["id"]) for r in result[0]]
+        batch = 500
+        for i in range(0, len(ids), batch):
+            data = [
+                {"id": j, "vector": embeddings[j], "text": docs[j]}
+                for j in range(i, min(i + batch, len(ids)))
+            ]
+            client.insert(collection_name="bench", data=data)
+        # Flush to ensure data is indexed
+        client.flush(collection_name="bench")
+        index_time = time.perf_counter() - start
 
-    latency = measure_latency(query_fn, queries)
+        # Query
+        def query_fn(q: list[float], top_k: int) -> list[str]:
+            result = client.search(
+                collection_name="bench",
+                data=[q],
+                limit=top_k,
+                output_fields=["text"],
+            )
+            return [str(r["id"]) for r in result[0]]
 
-    return {
-        "db": "Milvus Lite",
-        "index_time_s": round(index_time, 2),
-        "disk_mb": round(db_path.stat().st_size / 1024 / 1024, 1),
-        **latency,
-    }
+        latency = measure_latency(query_fn, queries)
+
+        return {
+            "db": "Milvus (Podman)",
+            "index_time_s": round(index_time, 2),
+            "disk_mb": 0.0,  # container storage, not easily measurable
+            **latency,
+        }
+    finally:
+        print("  Stopping Milvus container...")
+        _stop_milvus()
 
 
-# --- Weaviate Embedded ---
+# --- Weaviate (Podman) ---
+
+WEAVIATE_CONTAINER = "bench-weaviate"
+WEAVIATE_PORT = 8080
+WEAVIATE_GRPC_PORT = 50051
+
+
+def _start_weaviate() -> None:
+    """Start Weaviate via Podman."""
+    subprocess.run([PODMAN, "rm", "-f", WEAVIATE_CONTAINER], capture_output=True)
+    subprocess.run(
+        [
+            PODMAN, "run", "-d",
+            "--name", WEAVIATE_CONTAINER,
+            "-p", f"{WEAVIATE_PORT}:8080",
+            "-p", f"{WEAVIATE_GRPC_PORT}:50051",
+            "-e", "AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=true",
+            "-e", "PERSISTENCE_DATA_PATH=/var/lib/weaviate",
+            "-e", "DEFAULT_VECTORIZER_MODULE=none",
+            "-e", "CLUSTER_HOSTNAME=node1",
+            "semitechnologies/weaviate:1.36.2",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    # Wait for Weaviate to be ready
+    import weaviate
+    for _ in range(30):
+        try:
+            c = weaviate.connect_to_local(port=WEAVIATE_PORT, grpc_port=WEAVIATE_GRPC_PORT)
+            c.is_ready()
+            c.close()
+            return
+        except Exception:
+            time.sleep(2)
+    raise TimeoutError("Weaviate did not start within 60s")
+
+
+def _stop_weaviate() -> None:
+    subprocess.run([PODMAN, "rm", "-f", WEAVIATE_CONTAINER], capture_output=True)
 
 
 def bench_weaviate(
@@ -228,54 +319,55 @@ def bench_weaviate(
     from weaviate.classes.config import Configure, DataType, Property, VectorDistances
     from weaviate.classes.query import MetadataQuery
 
-    db_dir = BENCHMARK_DIR / "bench_weaviate"
-    if db_dir.exists():
-        shutil.rmtree(db_dir)
+    print("  Starting Weaviate container...")
+    _start_weaviate()
 
-    client = weaviate.WeaviateClient(
-        embedded_options=weaviate.EmbeddedOptions(
-            persistence_data_path=str(db_dir),
-        ),
-    )
-    client.connect()
+    try:
+        client = weaviate.connect_to_local(port=WEAVIATE_PORT, grpc_port=WEAVIATE_GRPC_PORT)
 
-    # Index
-    start = time.perf_counter()
-    col = client.collections.create(
-        name="Bench",
-        vectorizer_config=Configure.Vectorizer.none(),
-        vector_index_config=Configure.VectorIndex.hnsw(
-            distance_metric=VectorDistances.COSINE,
-        ),
-        properties=[
-            Property(name="doc_id", data_type=DataType.TEXT),
-            Property(name="text", data_type=DataType.TEXT),
-        ],
-    )
-    with col.batch.fixed_size(batch_size=500) as batch_ctx:
-        for id_, doc, emb in zip(ids, docs, embeddings):
-            batch_ctx.add_object(properties={"doc_id": id_, "text": doc}, vector=emb)
-    index_time = time.perf_counter() - start
+        # Delete collection if exists
+        if client.collections.exists("Bench"):
+            client.collections.delete("Bench")
 
-    # Query
-    def query_fn(q: list[float], top_k: int) -> list[str]:
-        result = col.query.near_vector(
-            near_vector=q,
-            limit=top_k,
-            return_metadata=MetadataQuery(distance=True),
+        # Index
+        start = time.perf_counter()
+        col = client.collections.create(
+            name="Bench",
+            vectorizer_config=Configure.Vectorizer.none(),
+            vector_index_config=Configure.VectorIndex.hnsw(
+                distance_metric=VectorDistances.COSINE,
+            ),
+            properties=[
+                Property(name="doc_id", data_type=DataType.TEXT),
+                Property(name="text", data_type=DataType.TEXT),
+            ],
         )
-        return [o.properties["doc_id"] for o in result.objects]
+        with col.batch.fixed_size(batch_size=500) as batch_ctx:
+            for id_, doc, emb in zip(ids, docs, embeddings):
+                batch_ctx.add_object(properties={"doc_id": id_, "text": doc}, vector=emb)
+        index_time = time.perf_counter() - start
 
-    latency = measure_latency(query_fn, queries)
+        # Query
+        def query_fn(q: list[float], top_k: int) -> list[str]:
+            result = col.query.near_vector(
+                near_vector=q,
+                limit=top_k,
+                return_metadata=MetadataQuery(distance=True),
+            )
+            return [o.properties["doc_id"] for o in result.objects]
 
-    result = {
-        "db": "Weaviate Embedded",
-        "index_time_s": round(index_time, 2),
-        "disk_mb": dir_size_mb(db_dir),
-        **latency,
-    }
-    client.close()
-    return result
+        latency = measure_latency(query_fn, queries)
+
+        return {
+            "db": "Weaviate (Podman)",
+            "index_time_s": round(index_time, 2),
+            "disk_mb": 0.0,
+            **latency,
+        }
+    finally:
+        client.close()
+        print("  Stopping Weaviate container...")
+        _stop_weaviate()
 
 
 # --- Main ---
