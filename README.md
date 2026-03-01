@@ -1,8 +1,12 @@
+[![Python 3.13+](https://img.shields.io/badge/Python-3.13+-3776AB?style=flat&logo=python&logoColor=white)](https://python.org)
+[![MCP 1.0](https://img.shields.io/badge/MCP-1.0-00A67E?style=flat)](https://modelcontextprotocol.io/)
+[![ChromaDB](https://img.shields.io/badge/ChromaDB-1.5-FF6F00?style=flat)](https://www.trychroma.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=flat)](LICENSE)
+
 # oarx-docs-mcp
 
-MCP server providing semantic search across the complete
-[Autodesk ObjectARX 2026](https://help.autodesk.com/view/OARX/2026/ENU/)
-documentation set.
+> MCP server for semantic search across the complete ObjectARX 2026 documentation set.
+> 89,715 text chunks from 22 guides indexed in ChromaDB with hybrid BM25 + dense retrieval.
 
 ## Overview
 
@@ -10,6 +14,16 @@ documentation set.
 into a local [ChromaDB](https://www.trychroma.com/) vector database and exposes
 them through the [Model Context Protocol](https://modelcontextprotocol.io/) (MCP)
 for use with Claude Code, Claude Desktop, or any MCP-compatible client.
+
+## Highlights
+
+- **3 MCP tools** — `search_docs`, `lookup_class`, `list_guides`
+- **89,715 indexed chunks** from 22 documentation guides (ObjectARX SDK + Autodesk CloudHelp)
+- **Hybrid retrieval** — BM25 sparse + dense vectors + Reciprocal Rank Fusion
+- **Cross-encoder reranking** with BAAI/bge-reranker-v2-m3
+- **Query optimization** — AutoLISP detection, C++ API expansion, guide-specific boosting
+- **Container-ready** — Containerfile + compose.yaml (Podman/Docker)
+- **Claude Code plugin** — 4 skills + 2 slash commands for ObjectARX development
 
 ### Data Sources
 
@@ -43,17 +57,23 @@ OARX_DATA_DIR=./data OARX_CHM_DIR=/path/to/sdk/docs uv run python -m oarx_docs_m
 OARX_DATA_DIR=./data uv run python -m oarx_docs_mcp.indexer
 ```
 
-## Claude Code Integration
+## Client Configuration
 
-Add to `~/.claude.json`:
+<details>
+<summary><b>Claude Code</b></summary>
+
+Add to `~/.claude.json` (or project-level `.claude.json`):
 
 ```json
 {
   "mcpServers": {
     "oarx-docs": {
-      "type": "stdio",
-      "command": "/path/to/oarx-docs-mcp/.venv/bin/python",
-      "args": ["-m", "oarx_docs_mcp"],
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory", "/path/to/oarx-docs-mcp",
+        "python", "-m", "oarx_docs_mcp"
+      ],
       "env": {
         "OARX_DATA_DIR": "/path/to/oarx-docs-mcp/data"
       }
@@ -61,6 +81,82 @@ Add to `~/.claude.json`:
   }
 }
 ```
+
+<details>
+<summary>Windows example</summary>
+
+```json
+{
+  "mcpServers": {
+    "oarx-docs": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory", "C:/Users/user/oarx-docs-mcp",
+        "python", "-m", "oarx_docs_mcp"
+      ],
+      "env": {
+        "OARX_DATA_DIR": "C:/Users/user/oarx-docs-mcp/data"
+      }
+    }
+  }
+}
+```
+
+</details>
+
+</details>
+
+<details>
+<summary><b>Claude Desktop</b></summary>
+
+Add to Claude Desktop's MCP configuration file:
+
+- **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
+- **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
+
+```json
+{
+  "mcpServers": {
+    "oarx-docs": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory", "/path/to/oarx-docs-mcp",
+        "python", "-m", "oarx_docs_mcp"
+      ],
+      "env": {
+        "OARX_DATA_DIR": "/path/to/oarx-docs-mcp/data"
+      }
+    }
+  }
+}
+```
+
+Restart Claude Desktop to pick up the new configuration.
+
+</details>
+
+<details>
+<summary><b>OpenAI Codex CLI</b></summary>
+
+Add to `~/.codex/config.toml` (global) or `.codex/config.toml` (project):
+
+```toml
+[mcp_servers.oarx-docs]
+command = "uv"
+args = ["run", "--directory", "/path/to/oarx-docs-mcp", "python", "-m", "oarx_docs_mcp"]
+
+[mcp_servers.oarx-docs.env]
+OARX_DATA_DIR = "/path/to/oarx-docs-mcp/data"
+```
+
+Or via CLI:
+```bash
+codex mcp add oarx-docs --env OARX_DATA_DIR=/path/to/data -- uv run --directory /path/to/oarx-docs-mcp python -m oarx_docs_mcp
+```
+
+</details>
 
 ## Container Setup
 
@@ -117,12 +213,41 @@ uv run mypy
 - **[httpx](https://www.python-httpx.org/)** (web documentation scraping)
 - **[Podman](https://podman.io/)** / podman-compose (containerization)
 
+## Project Structure
+
+```
+oarx-docs-mcp/
+├── src/oarx_docs_mcp/
+│   ├── __main__.py          # Entry point
+│   ├── config.py            # Settings + guide registries
+│   ├── indexer.py           # CHM/HTML → ChromaDB
+│   ├── retriever.py         # BM25 + dense + RRF + reranking
+│   ├── scraper.py           # CloudHelp downloader
+│   └── server.py            # MCP tools (3 tools)
+├── tests/                   # pytest + pytest-asyncio
+├── plugin/                  # Claude Code plugin
+├── docs/
+│   ├── en/                  # English documentation
+│   └── ru/                  # Russian documentation
+├── Containerfile            # OCI container image
+└── compose.yaml             # Podman/Docker services
+```
+
 ## Documentation
 
-- [Architecture](docs/en/architecture.md) | [Архитектура](docs/ru/architecture.md)
-- [Installation](docs/en/installation.md) | [Установка](docs/ru/installation.md)
-- [Configuration](docs/en/configuration.md) | [Конфигурация](docs/ru/configuration.md)
-- [Usage](docs/en/usage.md) | [Использование](docs/ru/usage.md)
+| Document | EN | RU |
+|----------|----|----|
+| Architecture | [architecture.md](docs/en/architecture.md) | [architecture.md](docs/ru/architecture.md) |
+| Installation | [installation.md](docs/en/installation.md) | [installation.md](docs/ru/installation.md) |
+| Configuration | [configuration.md](docs/en/configuration.md) | [configuration.md](docs/ru/configuration.md) |
+| Usage | [usage.md](docs/en/usage.md) | [usage.md](docs/ru/usage.md) |
+| Troubleshooting | [troubleshooting.md](docs/en/troubleshooting.md) | [troubleshooting.md](docs/ru/troubleshooting.md) |
+| Changelog | [CHANGELOG.md](CHANGELOG.md) | — |
+| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) | [CONTRIBUTING.RU.md](CONTRIBUTING.RU.md) |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) ([RU](CONTRIBUTING.RU.md)).
 
 ## License
 
