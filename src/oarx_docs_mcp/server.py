@@ -127,6 +127,16 @@ def _get_collection() -> chromadb.Collection:
     return _collection
 
 
+def preload() -> None:
+    """Eagerly load ChromaDB collection and embedding model at startup."""
+    logger.info("Preloading ChromaDB collection and embedding model...")
+    collection = _get_collection()
+    # Trigger embedding model load by encoding a dummy query
+    if collection._embedding_function is not None:
+        collection._embedding_function(["warmup"])
+    logger.info("Preload complete — ready to serve queries.")
+
+
 @mcp.tool()
 async def list_guides() -> str:
     """List all available ObjectARX 2026 documentation guides.
