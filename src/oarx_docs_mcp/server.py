@@ -92,6 +92,10 @@ def _detect_guide_hint(query: str) -> str | None:
     if ".net" in q_lower or "c#" in q_lower or "managed" in q_lower:
         return "dotnet"
 
+    # Explicit ObjectARX / C++ mention → boost native C++ guides
+    if "objectarx" in q_lower or "arx" in q_lower.split():
+        return "objectarx"
+
     # AutoLISP function name as standalone query
     if q_lower in _AUTOLISP_FUNCTIONS or q_lower.replace("-", "") in _AUTOLISP_FUNCTIONS:
         return "autolisp"
@@ -172,6 +176,7 @@ async def search_docs(
     guide_hint = _detect_guide_hint(query) if not guide else None
     autolisp_guides = {"AutoCAD-AutoLISP", "AutoCAD-AutoLISP-Reference", "AutoCAD-AutoLISP-Tutorials"}
     dotnet_guides = {"arxmgd", "arxmgd_dev"}
+    objectarx_guides = {"arxref", "arxdev"}
 
     # Query expansion: add API class names for conceptual terms
     expanded_terms = _expand_query(query)
@@ -190,6 +195,8 @@ async def search_docs(
             boost_guides_dense = autolisp_guides
         elif guide_hint == "dotnet" and not where:
             boost_guides_dense = dotnet_guides
+        elif guide_hint == "objectarx" and not where:
+            boost_guides_dense = objectarx_guides
 
         if boost_guides_dense:
             unfiltered = dense_search(query, collection, top_k=fetch_k)
@@ -217,12 +224,21 @@ async def search_docs(
                     boost_guides = autolisp_guides
                 elif guide_hint == "dotnet":
                     boost_guides = dotnet_guides
+                elif guide_hint == "objectarx":
+                    boost_guides = objectarx_guides
 
                 if boost_guides:
                     guide_filtered = [(did, s) for did, s in sparse_results
                                       if any(did.startswith(g + ":") for g in boost_guides)]
                     if guide_filtered:
                         rrf_lists.append(guide_filtered)
+                    # Also run guide-filtered dense search for stronger boost
+                    for bg in boost_guides:
+                        filtered_dense = dense_search(
+                            query, collection, top_k=fetch_k, where={"guide": bg}
+                        )
+                        if filtered_dense:
+                            rrf_lists.append(filtered_dense)
 
                 # AutoLISP Reference priority: boost Reference over Tutorials
                 if guide_hint == "autolisp":
