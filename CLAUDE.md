@@ -58,4 +58,4 @@ uv run python -m oarx_docs_mcp.indexer
 - Tests must mock all external dependencies
 - Documentation: English first, then Russian translation
 - Use Mermaid diagrams for architecture docs
-- NEVER mention AI tooling in commits, code, or documentation
+- NEVER mention Claude, Anthropic, or AI assistants in commits, PRs, code, or documentation. No Co-Authored-By headers
