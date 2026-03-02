@@ -18,3 +18,19 @@ data/
 # Benchmark data
 benchmarks/data/
 benchmarks/results.json
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+*.local
+
+# Temporary docs
+docs/tmp/
