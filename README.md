@@ -182,10 +182,13 @@ All settings are configurable via environment variables:
 |----------|---------|-------------|
 | `OARX_CHM_DIR` | `/docs` | Directory containing `.chm` files from ObjectARX SDK |
 | `OARX_DATA_DIR` | `/app/data` | Data directory for ChromaDB and extracted HTML |
-| `OARX_EMBEDDING_MODEL` | `all-MiniLM-L6-v2` | Sentence-transformers model name |
+| `OARX_EMBEDDING_MODEL` | `BAAI/bge-m3` | Sentence-transformers model name |
 | `OARX_CHUNK_SIZE` | `800` | Text chunk size in characters |
 | `OARX_CHUNK_OVERLAP` | `200` | Overlap between adjacent chunks |
 | `OARX_7Z_PATH` | auto-detect | Path to 7z executable |
+| `OARX_DB_SOURCE` | `github` | Database source: `github`, `huggingface`, or `local` |
+| `OARX_DB_VERSION` | `0.1.0` | Database version to download |
+| `OARX_GITHUB_REPO` | `dantte-lp/oarx-docs-mcp` | GitHub repository for release assets |
 
 ## Development
 
