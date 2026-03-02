@@ -51,6 +51,7 @@ This project follows [Conventional Commits 1.0.0](https://www.conventionalcommit
 | `retriever` | Search, BM25, reranking |
 | `docs` | Documentation |
 | `plugin` | Claude Code plugin |
+| `data_manager` | Database auto-download manager |
 
 ### Examples
 

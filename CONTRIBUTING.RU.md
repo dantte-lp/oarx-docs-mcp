@@ -51,6 +51,7 @@ uv run pytest
 | `retriever` | Поиск, BM25, реранкинг |
 | `docs` | Документация |
 | `plugin` | Плагин Claude Code |
+| `data_manager` | Менеджер автозагрузки базы данных |
 
 ### Примеры
 
