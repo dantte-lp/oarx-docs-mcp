@@ -37,6 +37,9 @@ class Settings:
         default_factory=lambda: os.environ.get("OARX_RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
     )
     bm25_index_path: str = field(default_factory=lambda: os.environ.get("OARX_BM25_INDEX", ""))
+    db_source: str = field(default_factory=lambda: os.environ.get("OARX_DB_SOURCE", "github"))
+    db_version: str = field(default_factory=lambda: os.environ.get("OARX_DB_VERSION", "0.1.0"))
+    github_repo: str = field(default_factory=lambda: os.environ.get("OARX_GITHUB_REPO", "dantte-lp/oarx-docs-mcp"))
 
     @property
     def chromadb_dir(self) -> Path:
