@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 mcp = FastMCP("oarx-docs")
 
-_settings = Settings()
+settings = Settings()
 
 _collection: chromadb.Collection | None = None
 
@@ -121,8 +121,8 @@ def _expand_query(query: str) -> list[str]:
 def _get_collection() -> chromadb.Collection:
     global _collection
     if _collection is None:
-        client = chromadb.PersistentClient(path=str(_settings.chromadb_dir))
-        embedding_fn = BGEM3EmbeddingFunction(model_name=_settings.embedding_model)
+        client = chromadb.PersistentClient(path=str(settings.chromadb_dir))
+        embedding_fn = BGEM3EmbeddingFunction(model_name=settings.embedding_model)
         _collection = client.get_collection("oarx_docs", embedding_function=embedding_fn)  # type: ignore[arg-type]
     return _collection
 
@@ -222,7 +222,7 @@ async def search_docs(
         # hybrid: BM25 + dense + RRF
         dense_results = dense_search(query, collection, top_k=fetch_k, where=where)
         try:
-            bm25, doc_ids = load_bm25(_settings.bm25_path)
+            bm25, doc_ids = load_bm25(settings.bm25_path)
             sparse_results = bm25_search(query, bm25, doc_ids, top_k=fetch_k)
 
             rrf_lists: list[list[tuple[str, float]]] = [dense_results, sparse_results]
@@ -266,7 +266,7 @@ async def search_docs(
 
             ranked_ids = reciprocal_rank_fusion(*rrf_lists)
         except FileNotFoundError:
-            logger.warning("BM25 index not found at %s, falling back to dense-only search", _settings.bm25_path)
+            logger.warning("BM25 index not found at %s, falling back to dense-only search", settings.bm25_path)
             ranked_ids = dense_results
 
     # Apply guide filter for sparse/hybrid modes (dense already filters via ChromaDB)
@@ -333,7 +333,7 @@ async def search_docs(
 
 def _sparse_search(query: str, top_k: int) -> list[tuple[str, float]]:
     """Run BM25 sparse search, raising FileNotFoundError if index is missing."""
-    bm25, doc_ids = load_bm25(_settings.bm25_path)
+    bm25, doc_ids = load_bm25(settings.bm25_path)
     return bm25_search(query, bm25, doc_ids, top_k=top_k)
 
 
@@ -348,7 +348,7 @@ def _rerank_results(
         query,
         doc_ids,
         documents,
-        reranker_model=_settings.reranker_model,
+        reranker_model=settings.reranker_model,
         top_k=top_k,
     )
 
