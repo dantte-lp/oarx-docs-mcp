@@ -220,6 +220,7 @@ oarx-docs-mcp/
 ├── src/oarx_docs_mcp/
 │   ├── __main__.py          # Entry point
 │   ├── config.py            # Settings + guide registries
+│   ├── data_manager.py      # Database auto-download
 │   ├── indexer.py           # CHM/HTML → ChromaDB
 │   ├── retriever.py         # BM25 + dense + RRF + reranking
 │   ├── scraper.py           # CloudHelp downloader

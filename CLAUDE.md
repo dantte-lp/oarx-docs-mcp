@@ -42,6 +42,7 @@ uv run python -m oarx_docs_mcp.indexer
 ## Architecture
 
 - `config.py` — settings + guide registries
+- `data_manager.py` — database auto-download (GitHub/HuggingFace/local)
 - `scraper.py` — CloudHelp downloader
 - `indexer.py` — CHM/HTML to ChromaDB
 - `retriever.py` — BM25 + dense + RRF + reranking
