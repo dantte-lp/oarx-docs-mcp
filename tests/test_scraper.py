@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
+from oarx_docs_mcp.config import TOC_URL, WEB_GUIDES
 from oarx_docs_mcp.scraper import download_guide, extract_guide_urls, fetch_toc
 
 if TYPE_CHECKING:
@@ -67,7 +68,7 @@ SAMPLE_TOC: dict[str, Any] = {
 
 def test_extract_guide_urls_finds_web_guides() -> None:
     """extract_guide_urls should group URLs by web guide section."""
-    result = extract_guide_urls(SAMPLE_TOC)
+    result = extract_guide_urls(SAMPLE_TOC, WEB_GUIDES)
     assert len(result["AutoCAD-AutoLISP"]) == 2
     assert len(result["AutoCAD-AutoLISP-Reference"]) == 1
     assert all(url.startswith("https://") for url in result["AutoCAD-AutoLISP"])
@@ -75,7 +76,7 @@ def test_extract_guide_urls_finds_web_guides() -> None:
 
 def test_extract_guide_urls_ignores_non_web_guides() -> None:
     """OARX-* paths should not be included (they come from CHM files)."""
-    result = extract_guide_urls(SAMPLE_TOC)
+    result = extract_guide_urls(SAMPLE_TOC, WEB_GUIDES)
     # OARX-DevGuide is not in WEB_GUIDES, so it should not appear
     for urls in result.values():
         for url in urls:
@@ -83,7 +84,7 @@ def test_extract_guide_urls_ignores_non_web_guides() -> None:
 
 
 def test_extract_guide_urls_empty_toc() -> None:
-    result = extract_guide_urls({"books": []})
+    result = extract_guide_urls({"books": []}, WEB_GUIDES)
     assert all(len(urls) == 0 for urls in result.values())
 
 
@@ -93,7 +94,7 @@ def test_fetch_toc_calls_httpx() -> None:
     mock_response.raise_for_status = MagicMock()
 
     with patch("oarx_docs_mcp.scraper.httpx.get", return_value=mock_response) as mock_get:
-        result = fetch_toc()
+        result = fetch_toc(TOC_URL)
 
     mock_get.assert_called_once()
     assert result == {"books": []}
